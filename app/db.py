@@ -19,6 +19,8 @@ def connect():
     if not settings.db_enabled:
         raise RuntimeError("DATABASE_URL is not set")
     with psycopg.connect(settings.database_url, row_factory=dict_row) as conn:
+        if settings.read_only:
+            conn.read_only = True  # enforced by the server
         yield conn
 
 

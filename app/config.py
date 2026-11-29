@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     kb_target: int = 100_000
     rag_reference_images: int = 2    # retrieved originals sent to the Vision LLM
 
+    read_only: bool = False          # dry runs: PostgreSQL and Qdrant writes are refused
+
     # API protection
     admin_api_key: str = ""          # empty = write endpoints only from this computer
     rate_limit_per_minute: int = 20

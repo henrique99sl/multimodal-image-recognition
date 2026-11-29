@@ -64,6 +64,7 @@ def main() -> None:
     # Phase 2
     ix = sub.add_parser("index", help="Index in Qdrant the analyzed images that are missing")
     ix.add_argument("--limit", type=int)
+    ix.add_argument("--dry-run", action="store_true", help="Show what would be indexed; writes nothing")
     ix.add_argument("--rebuild", action="store_true", help="Index every analysis again (references are kept)")
     st = sub.add_parser("search", help="Search by text")
     st.add_argument("text")
@@ -88,6 +89,7 @@ def main() -> None:
     bk = sub.add_parser("bulk", help="Grow the reference knowledge base from public datasets (no LLM)")
     bk.add_argument("--target", type=int, default=settings.kb_target, help="Total number of references to reach")
     bk.add_argument("--minutes", type=float, default=60, help="Time budget")
+    bk.add_argument("--dry-run", action="store_true", help="Show what would be ingested; writes nothing")
     bk.add_argument("--only", action="append", choices=list(BY_KEY), help="Restrict to a dataset (repeatable)")
 
     sub.add_parser("stats", help="Summary of what has been processed")
@@ -132,6 +134,13 @@ def main() -> None:
         from .vision import VisionRouter
         res = pipeline.analyse_upload(a.file.read_bytes(), a.file.name, VisionRouter())
         print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif a.cmd == "index" and a.dry_run:
+        from .embeddings import MODEL_KEY
+        settings.read_only = True
+        with db.connect() as conn:
+            pending = db.to_index(conn, MODEL_KEY, a.limit)
+            print(json.dumps({"would_index": len(pending), "would_remove": len(db.stale_indexed(conn)),
+                              "examples": [r["source_id"] for r in pending[:5]]}, indent=2))
     elif a.cmd == "index":
         from .index import get_index
         db.init_schema()
@@ -169,6 +178,13 @@ def main() -> None:
         except (RuntimeError, OSError, imaging.InvalidImage) as e:
             p.exit(1, f"{e}\n")
         print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif a.cmd == "bulk" and a.dry_run:
+        from . import bulk
+        settings.read_only = True
+        res = bulk.plan(catalog=[BY_KEY[k] for k in a.only] if a.only else None)
+        print(json.dumps(res, indent=2))
+        if all("error" in s for s in res["sources"].values()):
+            p.exit(1, "No dataset could be read\n")
     elif a.cmd == "bulk":
         from . import bulk
         from .index import get_index
