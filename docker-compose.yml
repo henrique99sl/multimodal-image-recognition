@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: images-postgres
+    environment:
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: pipeline
+      POSTGRES_DB: images
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pipeline -d images"]
+      interval: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    container_name: images-qdrant
+    ports:
+      - "127.0.0.1:6333:6333"   # no authentication: only reachable from this computer
+    volumes:
+      - qdrant:/qdrant/storage
+
+volumes:
+  qdrant:
+  pgdata:

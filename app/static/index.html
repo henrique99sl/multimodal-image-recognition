@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image recognition</title>
+<style>
+  :root { --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --bg:#fbfbfd; --ok:#1a7f37; --warn:#9a6700; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  p.sub { color: var(--muted); margin: 0 0 24px; }
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 32px; text-align: center; cursor: pointer; background:#fff; }
+  .drop.over { border-color: var(--fg); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 24px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 20px; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:13px; font-weight:600; color:#fff; }
+  .confirmed { background: var(--ok); } .probable { background: var(--warn); } .unidentifiable { background: var(--bad); }
+  ul { padding-left: 20px; margin: 4px 0 12px; } h3 { font-size: 14px; text-transform: uppercase; letter-spacing:.04em; color: var(--muted); margin: 16px 0 4px; }
+  details pre { white-space: pre-wrap; font-size: 12px; background:#f5f5f7; padding:12px; border-radius:8px; overflow:auto; }
+  .tools { display:flex; gap:8px; flex-wrap:wrap; margin: 24px 0 0; }
+  .tools input, .tools select, button { font: inherit; padding: 8px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; }
+  .tools input { flex: 1 1 220px; min-width: 0; } button { cursor:pointer; }
+  .hit { margin-top: 12px; overflow-wrap: anywhere; } .hit p { margin: 4px 0; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Image recognition</h1>
+  <p class="sub">Upload an image. The system classifies it, reads its text and identifies what is visible, separating what is confirmed from what is only likely.</p>
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept="image/*" hidden>
+    <strong>Choose or drop an image</strong><br><span class="sub">JPG, PNG, WEBP or HEIC</span>
+  </label>
+  <form class="tools" id="searchForm">
+    <input id="q" aria-label="Search" placeholder="Search the indexed images, e.g. dog on a beach" required maxlength="500">
+    <select id="cat" aria-label="Category">
+      <option value="">All categories</option>
+      <option value="object_photo">Photo</option><option value="document">Document</option>
+      <option value="screenshot">Screenshot</option><option value="diagram">Diagram</option>
+      <option value="electronic_component">Electronic component</option><option value="equipment">Equipment</option>
+      <option value="ambiguous">Ambiguous</option>
+    </select>
+    <button>Search</button>
+  </form>
+  <div id="hits" aria-live="polite"></div>
+  <div class="grid" id="out" hidden>
+    <div><img id="preview" alt="Uploaded image"><p><button type="button" id="like">Find similar images</button></p></div>
+    <div class="card" id="result">Analyzing…</div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const LABEL = { null: "Dataset reference", undefined: "Dataset reference", confirmed: "Visually confirmed", probable: "Likely identification", unidentifiable: "Cannot be identified" };
+const list = (xs) => xs && xs.length ? "<ul>" + xs.map((x) => `<li>${esc(x)}</li>`).join("") + "</ul>" : "<p class='sub'>—</p>";
+
+let current = null;
+// /identify (RAG) when the search index is configured, /analyze otherwise
+let MODE = "analyze";
+fetch("health").then((r) => r.json()).then((h) => { if (String(h.qdrant).startsWith("ok")) MODE = "identify"; }).catch(() => {});
+async function search(url, opts) {
+  $("hits").textContent = "Searching…";
+  try {
+    const r = await fetch(url, opts);
+    const j = await r.json();
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "invalid request");
+    $("hits").innerHTML = (j.results.length
+      ? "<p class='sub' style='margin:16px 0 0'>The closest images in the index. Being listed does not confirm they show the same thing.</p>" : "<p class='sub'>No results.</p>")
+      + j.results.map((h) => `<div class="card hit">
+        <span class="badge ${esc(h.identification_status)}">${LABEL[h.identification_status] || esc(h.identification_status)}</span>
+        <strong>${esc(h.identification)}</strong> <span class="sub">${esc(h.category)}</span>
+        <p>${esc(h.description)}</p>
+        <p class="sub">${Object.entries(h.matches).map(([k, m]) => `${esc(k)}: #${m.rank} (${m.similarity.toFixed(2)})`).join(" · ")}
+        ${/^https:/.test(h.link || "") ? ` · <a href="${esc(h.link)}" target="_blank" rel="noopener">view image</a>` : ""}</p></div>`).join("");
+  } catch (e) {
+    $("hits").innerHTML = `<p class="err">Error: ${esc(e.message)}</p>`;
+  }
+}
+const catParam = () => $("cat").value ? "category=" + encodeURIComponent($("cat").value) : "";
+$("searchForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  search(`search?q=${encodeURIComponent($("q").value)}&${catParam()}`);
+});
+$("like").addEventListener("click", () => {
+  const fd = new FormData(); fd.append("file", current);
+  search(`search/image?${catParam()}`, { method: "POST", body: fd });
+});
+
+async function send(file) {
+  current = file;
+  $("out").hidden = false;
+  $("preview").src = URL.createObjectURL(file);
+  $("result").textContent = "Analyzing…";
+  const fd = new FormData(); fd.append("file", file);
+  try {
+    const r = await fetch(MODE, { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    $("result").innerHTML = `
+      <span class="badge ${esc(j.identification_status)}">${LABEL[j.identification_status] || esc(j.identification_status)}</span>
+      <h2 style="margin:8px 0">${j.abstained ? "Not enough evidence to identify this image" : esc(j.identification)}</h2>
+      ${j.mode === "evidence_only" ? "<p class='sub'>Answer based on retrieved evidence only (no Vision LLM available).</p>" : ""}
+      ${j.mode && !j.calibrated ? "<p class='sub'>Evidence not calibrated: nothing can be confirmed.</p>" : ""}
+      <p>${esc(j.description)}</p>
+      <h3>Category</h3><p>${esc(j.category)}</p>
+      <h3>Objects</h3>${list((j.objects || []).map((o) => `${o.name} (${LABEL[o.identification_status] || o.identification_status})${o.visible_features?.length ? ": " + o.visible_features.join(", ") : ""}`))}
+      ${j.best_supported ? `<h3>Best supported by the evidence</h3><p>${esc(j.best_supported.label)} <span class="badge ${esc(j.best_supported.status)}">${LABEL[j.best_supported.status]}</span></p>` : ""}
+      <h3>Uncertainties</h3>${list(j.uncertainties)}
+      ${j.references?.length ? `<h3>References</h3><ul>${j.references.map((r) => `<li>${esc(r.ref)}: ${esc((r.labels || []).join(", "))} (${r.similarity.toFixed(2)})${/^https:/.test(r.link || "") ? ` <a href="${esc(r.link)}" target="_blank" rel="noopener">view image</a>` : ""}</li>`).join("")}</ul>` : ""}
+      ${j.grounding_checks?.length ? `<h3>Automatic corrections</h3>${list(j.grounding_checks)}` : ""}
+      <details><summary>Full JSON</summary><pre>${esc(JSON.stringify(j, null, 2))}</pre></details>`;
+  } catch (e) {
+    $("result").innerHTML = `<p class="err">Error: ${esc(e.message)}</p>`;
+  }
+}
+$("file").addEventListener("change", (e) => e.target.files[0] && send(e.target.files[0]));
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && send(e.dataTransfer.files[0]); });
+</script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+# RAG pipeline: grow the knowledge base -> index new analyses -> evaluate -> quality gates.
+# Called by every deployment (deploy.yml); can also be started by hand or on its schedule.
+name: rag-pipeline
+on:
+  workflow_call:
+    inputs:
+      minutes: { type: number, default: 30, description: Time budget of the ingestion }
+      target: { type: number, default: 100000, description: Number of references to reach }
+  workflow_dispatch:
+    inputs:
+      minutes: { type: number, default: 300, description: Time budget of the ingestion (max 330) }
+      target: { type: number, default: 100000, description: Number of references to reach }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rag-pipeline     # never two ingestions at the same time on the same database
+  cancel-in-progress: false
+
+jobs:
+  rag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    environment: production
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      QDRANT_URL: ${{ secrets.QDRANT_URL }}
+      QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SAVE_JSON: "false"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check the configuration
+        run: |
+          missing=0
+          for name in DATABASE_URL QDRANT_URL QDRANT_API_KEY HF_TOKEN; do
+            if [ -z "${!name}" ]; then echo "::error::Secret $name is not set"; missing=1; fi
+          done
+          exit $missing
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements-ingest.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: models-${{ hashFiles('app/embeddings.py') }}
+      - name: Download the embedding models
+        run: python -m app.embeddings
+      - name: Ingest references
+        env:
+          TARGET: ${{ inputs.target }}
+          MINUTES: ${{ inputs.minutes }}
+        run: python -m app.cli bulk --target "$TARGET" --minutes "$MINUTES"
+      - name: Index pending analyses
+        run: python -m app.cli index --limit 200
+      - name: Evaluate and check the quality gates
+        run: python -m app.evaluate run --per-source 100 --gates eval/gates.json --out evaluation.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rag-evaluation
+          path: evaluation.json
+          if-no-files-found: ignore

@@ -1,0 +1,14 @@
+# Long ingestion to grow the knowledge base between deployments. Resumes where the last one stopped.
+name: ingest
+on:
+  schedule:
+    - cron: "17 2 * * *"
+jobs:
+  rag:
+    # Opt-in (repository variable): in a private repository it would use up the free minutes
+    if: vars.NIGHTLY_INGEST == 'true'
+    uses: ./.github/workflows/rag-pipeline.yml
+    with: { minutes: 240, target: 100000 }
+    secrets: inherit
+permissions:
+  contents: read

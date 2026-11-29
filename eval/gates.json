@@ -1,0 +1,8 @@
+{
+  "top1_accuracy": {"min": 0.82},
+  "confirmed_precision": {"min": 0.95},
+  "images_with_confirmed": {"min": 0.20},
+  "retrieval_precision_at_10": {"min": 0.35},
+  "open_set_false_confirmed": {"max": 0.10},
+  "degraded_false_confirmed": {"max": 0.02}
+}

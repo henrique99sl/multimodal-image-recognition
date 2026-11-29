@@ -1,0 +1,13 @@
+.env
+secrets/
+data/
+.venv/
+.git/
+tests/
+**/__pycache__
+.github/
+.vscode/
+.pytest_cache/
+eval/
+scripts/
+*.md
