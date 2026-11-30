@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # API protection
     admin_api_key: str = ""          # empty = write endpoints only from this computer
     rate_limit_per_minute: int = 20
+    public_site: bool = False        # hides the API documentation
     trust_proxy: bool = False        # read the client IP from X-Forwarded-For
 
     # Storage

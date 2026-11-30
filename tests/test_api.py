@@ -138,3 +138,42 @@ def test_identify(search, monkeypatch):
     assert seen == {"router": None, "question": "animal?"}  # without an LLM the evidence still answers
     assert search.post("/identify", files={"file": ("a.png", b"garbage")}).status_code == 422
     assert search.post("/identify", files={"file": ("a.png", png())}, data={"question": "x" * 501}).status_code == 422
+
+
+def test_livez_touches_no_service(client, monkeypatch):
+    monkeypatch.setattr(main.db, "connect", lambda: pytest.fail("database touched"))
+    monkeypatch.setattr(main, "get_idx", lambda: pytest.fail("index touched"))
+    assert client.get("/livez").json() == {"status": "ok", "identify": False}
+    monkeypatch.setattr(settings, "qdrant_url", "http://x")
+    assert client.get("/livez").json()["identify"] is True
+
+
+def test_health_does_not_reveal_hosts(client, monkeypatch):
+    def broken(*a):
+        raise RuntimeError("could not connect to secret-host.example")
+    monkeypatch.setattr(settings, "database_url", "postgresql://x")
+    monkeypatch.setattr(settings, "qdrant_url", "http://x")
+    monkeypatch.setattr(main.db, "connect", broken)
+    monkeypatch.setattr(main, "get_idx", broken)
+    monkeypatch.setattr(main, "get_router", broken)
+    r = client.get("/health")
+    assert r.status_code == 200 and "secret-host" not in r.text
+    assert [r.json()[k] for k in ("database", "qdrant", "vision")] == ["unavailable"] * 3
+
+
+def test_a_server_without_llm_never_creates_a_backend(client, monkeypatch):
+    from app import vision
+    monkeypatch.setattr(settings, "vision_backend", "none")
+    monkeypatch.setattr(settings, "vision_fallback", "gemini")
+    monkeypatch.setattr(settings, "gemini_api_key", "x" * 20)
+    monkeypatch.setattr(vision, "make_backend", lambda name: pytest.fail("backend created"))
+    with pytest.raises(vision.VisionError):
+        vision.VisionRouter()
+    assert client.get("/health").json()["vision"] == "disabled"
+
+
+@pytest.mark.parametrize("path", ["/stats", "/images", "/images/hf:a/b/c/d/1", "/health", "/index/status"])
+def test_read_endpoints_are_rate_limited(client, monkeypatch, path):
+    monkeypatch.setattr(settings, "rate_limit_per_minute", 1)
+    client.get(path)
+    assert client.get(path).status_code == 429
