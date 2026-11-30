@@ -76,13 +76,13 @@ def taxonomy(spaces: dict[str, set[str]]) -> dict[str, set[str]]:
 
 
 def positions(total: int, count: int, part: str) -> list[int]:
-    """Positions spread over the split. Calibration takes the even ones, evaluation the odd ones."""
-    step = total / (2 * count)
-    if step < ROWS:
-        count = max(1, total // (2 * ROWS))
-        step = total / (2 * count)
+    """Positions spread over the split. Calibration takes the even blocks of ROWS rows, evaluation
+    the odd ones. The grid does not depend on `count`: the two parts stay apart even when they are
+    measured with different sizes."""
+    blocks = total // (2 * ROWS)  # blocks available to each part
+    count = min(count, blocks)
     first = 0 if part == "calibrate" else 1
-    return [int((2 * i + first) * step) for i in range(count)]
+    return [(2 * (i * blocks // count) + first) * ROWS for i in range(count)]
 
 
 def samples(index: ImageIndex, reader: Reader, per_source: int, part: str) -> list[Sample]:
