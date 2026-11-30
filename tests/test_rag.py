@@ -199,3 +199,23 @@ def test_vocabulary_round_trip(tmp_path):
 def test_best_supported_is_reported_even_if_the_model_is_wrong(index, tmp_path):
     out = rag.identify(index, photo(tmp_path), Router(answer(identification="dog", objects=[])))
     assert out["abstained"] and out["best_supported"]["label"] == "giraffe"
+
+
+def _support(label, status):
+    return evidence.Support(label, 0.9, IdStatus(status), 1.0, 1.0, True)
+
+
+def test_the_answer_is_the_most_specific_name_with_the_same_status():
+    v = Vocabulary(LABELS, np.eye(len(LABELS)), {"samoyed": {"dog"}, "bombay": {"cat"}})
+    pick = lambda *s: rag._most_specific([_support(*x) for x in s], v).label  # noqa: E731
+    assert pick(("dog", "confirmed"), ("samoyed", "confirmed")) == "samoyed"
+    assert pick(("dog", "confirmed"), ("samoyed", "probable")) == "dog"     # less certain: not the answer
+    assert pick(("dog", "confirmed"), ("bombay", "confirmed")) == "dog"     # not a kind of dog
+    assert rag._most_specific([_support("dog", "confirmed")], None).label == "dog"
+
+
+def test_evidence_only_says_why(index, tmp_path):
+    out = rag.identify(index, photo(tmp_path, red=0), None)
+    assert out["category"] == "object_photo" and out["justification"][0].startswith("4 of the 8 ")
+    out = rag.identify(index, photo(tmp_path, red=100), None)
+    assert (out["abstained"], out["category"], out["justification"]) == (True, "ambiguous", [])
