@@ -20,7 +20,7 @@ from PIL import Image
 
 from .catalog import normalize_label
 from .config import settings
-from .evidence import Evidence, Vocabulary, load_calibration
+from .evidence import Evidence, Support, Vocabulary, load_calibration
 from .imaging import to_jpeg, to_rgb, validate
 from .index import ImageIndex
 from .ocr import OcrResult, run_ocr
@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 ORDER = [IdStatus.unidentifiable, IdStatus.probable, IdStatus.confirmed]
 OCR_MAX_CHARS = 2000
 REFERENCE_SIDE = 336
+JUSTIFY_WITH = 10
 
 
 def _weakest(*s: IdStatus) -> IdStatus:
@@ -117,11 +118,43 @@ def _check(answer: RagAnswer, ev: Evidence, refs: list[dict], ocr: OcrResult) ->
     return analysis, supports, checks
 
 
+def _most_specific(found: list[Support], vocabulary: Vocabulary | None) -> Support:
+    """The best supported label, or a kind of it ("samoyed" for "dog") with the same status.
+    A more specific name that is less certain stays in the objects: it is not the answer."""
+    best = found[0]
+    parents = vocabulary.parents if vocabulary else {}
+    return next((s for s in found if s.status == best.status and best.label in parents.get(s.label, ())), best)
+
+
+def _category(ev: Evidence) -> str:
+    """Category of most of the closest references; ambiguous without a clear majority."""
+    top = [n.get("category") for n in ev.neighbors[:JUSTIFY_WITH]]
+    best = max(set(top), key=top.count, default=None)
+    return best if best and top.count(best) >= 0.6 * len(top) else "ambiguous"
+
+
+def _justify(ev: Evidence, name: str) -> list[str]:
+    """What the answer is based on, in numbers that were measured (nothing is generated)."""
+    top = ev.neighbors[:JUSTIFY_WITH]
+    s = ev.support(name)
+    if not top or not s.label:
+        return []
+    names = {s.label, *(ev.vocabulary.family(s.label) if ev.vocabulary else [])}
+    same = sum(bool(names & set(n.get("labels") or [])) for n in top)
+    out = [f"{same} of the {len(top)} most similar reference images are labeled '{s.label}' or a kind of it",
+           f"The closest reference image has a visual similarity of {ev.top_similarity:.2f}"]
+    if ev.vocabulary:
+        out.append(f"The match between the image and the name is {s.z:.1f} standard deviations from the average name")
+    return out
+
+
 def _evidence_only(ev: Evidence) -> dict:
     found = [s for s in ev.candidates() if s.status != IdStatus.unidentifiable]
+    main = _most_specific(found, ev.vocabulary) if found else None
     return {
-        "description": "", "identification": found[0].label if found else "unknown",
-        "identification_status": (found[0].status if found else IdStatus.unidentifiable).value,
+        "category": _category(ev) if main else "ambiguous",
+        "description": "", "identification": main.label if main else "unknown",
+        "identification_status": (main.status if main else IdStatus.unidentifiable).value,
         "objects": [{"name": s.label, "identification_status": s.status.value, "visible_features": [],
                      "model_or_part_number": None, "uncertainties": []} for s in found],
         "visible_text": [], "visible_features": [], "uncertainties": [],
@@ -172,6 +205,7 @@ def identify(index: ImageIndex, path: Path, router=None, question: str = "") -> 
     return {
         **result,
         "abstained": status == IdStatus.unidentifiable,
+        "justification": [] if status == IdStatus.unidentifiable else _justify(ev, result["identification"]),
         "needs_review": status != IdStatus.confirmed or bool(checks),
         "calibrated": ev.calibration.usable and ev.vocabulary is not None,
         # What the evidence supports, even if the model named something else or abstained
