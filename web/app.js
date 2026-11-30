@@ -65,7 +65,7 @@ async function thumbnail(ref) {
   const r = await fetch(`https://datasets-server.huggingface.co/rows?${q}`);
   if (!r.ok) throw new Error(r.status);
   const cell = Object.values((await r.json()).rows[0].row).find((c) => /^https:/.test(c?.src ?? ""));
-  return h("img", { src: cell.src, alt: `Reference: ${ref.labels.join(", ")}`, crossOrigin: "anonymous", loading: "lazy" });
+  return h("img", { crossOrigin: "anonymous", alt: `Reference: ${ref.labels.join(", ")}`, src: cell.src });  // in this order: CORS first
 }
 
 function references(refs) {

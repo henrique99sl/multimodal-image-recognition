@@ -36,7 +36,7 @@ pinned: false
 license: mit
 short_description: Identifies images in your browser, with evidence
 custom_headers:
-  cross-origin-embedder-policy: credentialless
+  cross-origin-embedder-policy: require-corp
   cross-origin-opener-policy: same-origin
   cross-origin-resource-policy: cross-origin
 ---
