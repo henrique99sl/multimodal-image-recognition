@@ -36,7 +36,7 @@ VISION_FILE = "onnx/vision_model_q4f16.onnx"
 ORT_VERSION = "1.31.1"
 ORT_FILES = ("ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm")
 ORT_LOCK = DATA / "onnxruntime-web.json"
-PAGE_FILES = ("index.html", "style.css", "app.js", "worker.js", "core.js")
+PAGE_FILES = ("index.html", "style.css", "app.js", "worker.js", "core.js", "canvas.js", "qwen.js")
 # Allowlist of what the Explain Space needs: nothing else can be published by accident
 EXPLAIN_FILES = ("README.md", "explain.py", "requirements.txt", "packages.txt")
 EXPLAIN_APP = ("__init__", "bulk", "catalog", "config", "db", "embeddings", "evidence", "imaging", "index", "lexical",
@@ -272,7 +272,7 @@ def build(out: Path, gates: Path, per_source: int, dump: Path | None, explain: s
         shutil.copy(ROOT / "web" / name, site / name)
     datasets = {s.key: s.dataset for s in CATALOG}
     manifest |= {
-        "model": {"file": file, "bytes": len(model)}, "explain": explain,
+        "model": {"file": file, "bytes": len(model)}, "explain": space_url(explain), "explain_space": explain,
         "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "metrics": {k: v for k, v in metrics.items() if not isinstance(v, dict)},
         "datasets": {k: {"dataset": datasets.get(k, k), "images": n} for k, n in _counts(index).items()},
@@ -326,7 +326,7 @@ def main() -> None:
     b.add_argument("--dump", type=Path, help="folder with vec.npy and pay.json instead of the search index")
     b.add_argument("--explain", default="", help="Explain Space, user/name (empty = no button)")
     a = p.parse_args()
-    sys.exit(build(a.out, a.gates, a.per_source, a.dump, space_url(a.explain)))
+    sys.exit(build(a.out, a.gates, a.per_source, a.dump, a.explain))
 
 
 if __name__ == "__main__":

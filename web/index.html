@@ -24,12 +24,31 @@
     <strong>Choose, drop or paste an image</strong>
     <span>JPG, PNG or WebP. HEIC only opens in Safari.</span>
   </label>
-  <p class="notice" id="status" role="status"></p>
+  <p class="notice" id="status" role="status">Loading… If this message stays, the browser is too old or blocks scripts: update it or use another one.</p>
   <progress id="bar" max="100" value="0" aria-label="Download" hidden></progress>
+
+  <section id="qwen" class="panel" aria-labelledby="qwenTitle" hidden>
+    <div>
+      <h2><span id="qwenTitle">Qwen language model</span> <span id="qwenState" class="badge" role="status"></span></h2>
+      <p class="muted" id="qwenText" aria-live="polite"></p>
+    </div>
+    <button type="button" id="qwenButton"></button>
+  </section>
 
   <section id="out" class="grid" hidden>
     <figure><img id="preview" alt="The image you chose"><figcaption id="size"></figcaption></figure>
-    <div id="result" aria-live="polite"></div>
+    <div>
+      <div id="result" aria-live="polite"></div>
+      <div id="explain" class="panel" hidden>
+        <button type="button" id="askConnect"></button>
+        <div id="ask" hidden>
+          <textarea id="question" rows="2" maxlength="300" aria-label="What to pay attention to" placeholder="Optional: what should Qwen pay attention to?"></textarea>
+          <p class="muted">Sends a reduced copy of the photo, without its location data, to a Hugging Face Space, which does not keep it.</p>
+          <button type="button" id="send" class="main">Explain with Qwen</button>
+        </div>
+        <div id="explained" aria-live="polite"></div>
+      </div>
+    </div>
   </section>
 
   <section id="find">
@@ -54,7 +73,7 @@
       <p>It knows a closed list of names: something outside that list should be reported as unknown, or as a more general name. It recognizes what something looks like, so it cannot read text or tell exact models apart. Do not use it for decisions about health, safety or identity.</p>
     </details>
     <details><summary>Privacy</summary>
-      <p>The identification happens on your device and the photo is not sent anywhere. Reference images are only loaded from Hugging Face if you ask to see them.<span id="privacyExplain" hidden> The photo leaves your device only if you press “Explain with a language model” and accept: a reduced copy then goes to a Hugging Face Space.</span></p>
+      <p>The identification happens on your device and the photo is not sent anywhere. Reference images are only loaded from Hugging Face if you ask to see them.<span id="privacyExplain" hidden> The photo leaves your device only if you connect to Qwen and press “Explain with Qwen”: a reduced copy then goes to a Hugging Face Space. Connecting alone sends no image.</span></p>
     </details>
     <details><summary>Data sources</summary>
       <p>This is a non-commercial demonstration. It does not redistribute any image: it keeps numeric descriptors, labels and links. Each dataset belongs to its authors and keeps its own license; several are limited to non-commercial research.</p>

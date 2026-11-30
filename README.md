@@ -375,10 +375,27 @@ python scripts/publish_site.py dist
 
 `explain/` is a Gradio app for a free ZeroGPU Space. It runs `app.rag.identify` with Qwen2.5-VL 7B and
 Tesseract over the same exported index: the model describes and proposes, the evidence and the OCR rules
-decide the status. The site shows the button only if it was built with `--explain user/name`. The photo is
-sent only after the visitor presses it. GPU time is limited by Hugging Face for each visitor (2 minutes a day
-without an account, 5 with a free one), which is about three to four explanations a day for an anonymous
-visitor. The Space sleeps after 48 hours without visits and takes a few minutes to wake up.
+decide the status. The site offers **Connect to Qwen** only if it was built with `--explain user/name`.
+Connecting checks that the Space answers, and wakes it up if needed, without sending any image. The photo is
+sent only when the visitor presses **Explain with Qwen**. GPU time is limited by Hugging Face for each visitor
+(2 minutes a day without an account, 5 with a free one): an anonymous visitor got three explanations in a day.
+The Space sleeps after 48 hours without visits and takes a few minutes to wake up.
+
+### Browsers
+
+| | Needs | Otherwise |
+|---|---|---|
+| Identification on the device | Chrome or Edge 91, Firefox 114, Safari 16.4 (iOS included), or newer | The page says so, and Qwen remains |
+| Connect to Qwen | Chrome or Edge 86, Firefox 79, Safari 14, or newer | The page asks for an update |
+
+The versions come from the APIs that the code uses. Tried on Linux: Chromium 101 and 112 identify, with one thread
+(several never finish starting there, so the page starts again after 15 seconds), and Firefox 98 and 111 and WebKit
+15.4 and 16.4 cannot identify but can use Qwen. Firefox with `resistFingerprinting` (Tor, LibreWolf) returns
+random pixels: the page detects it and refuses to answer. HEIC photos only open in Safari.
+
+`browsers.yml` runs `tests/browsers/check.mjs` on Linux (Chromium, Firefox, WebKit) and Windows (Chrome, Edge,
+Firefox, WebKit) with the real model and a stub of Qwen, including browsers without the modern APIs and phone
+sizes. It can also be run on a Mac, as described at the top of the file.
 
 ## Continuous deployment (GitHub Actions)
 
@@ -399,6 +416,7 @@ push to main ─► tests (unit + real PostgreSQL and Qdrant)
 | `deploy.yml` | push to `main` | The whole diagram above |
 | `rag-pipeline.yml` | called by `deploy.yml`, or by hand | Ingestion, indexing, evaluation and gates |
 | `ingest.yml` | every night, if the variable `NIGHTLY_INGEST` is `true` | Long ingestion, resuming where the last one stopped |
+| `browsers.yml` | changes of the page in other branches, or by hand | The site in real browsers, on Linux and Windows |
 | `keepalive.yml` | Mondays and Thursdays | One read, so that the free Qdrant cluster is not suspended |
 
 The Vision LLM does not run in GitHub Actions (there is no GPU): the gates measure retrieval and evidence.

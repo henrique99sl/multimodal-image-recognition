@@ -1,5 +1,6 @@
 // Runs the model and the search outside the page, so that it never freezes.
 import * as ort from "./ort/ort.wasm.min.mjs";
+import { canvasIsFaithful } from "./canvas.js";
 import { Index, identify, matchLabels, resize, searchLabels, tensor, unit } from "./core.js";
 
 const MAX_PIXELS = 16e6;  // phones cannot draw larger canvases
@@ -37,20 +38,25 @@ async function forget(keep) {
   for (const k of (await store?.keys().catch(() => [])) ?? []) if (!keep.some((f) => k.url.endsWith(`/${f}`))) await store.delete(k);
 }
 
-async function load(manifest) {
+async function load(manifest, threads) {
   const { model, index: file } = manifest, total = model.bytes + file.bytes;
+  const count = self.crossOriginIsolated && threads !== 1 ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   let got = 0, sent = -1;
   const onBytes = (n) => {
     got += n;
     const percent = Math.floor((100 * got) / total);
-    if (percent !== sent) self.postMessage({ type: "progress", percent: (sent = percent), total });
+    if (percent !== sent) self.postMessage({ type: "progress", percent: (sent = percent), total, threads: count });
   };
   const [weights, refs] = await Promise.all([cached(model.file, model.bytes, onBytes), cached(file.file, file.bytes, onBytes)]);
   index = new Index(manifest, refs);
   ort.env.wasm.wasmPaths = new URL("./ort/", self.location.href).href;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  ort.env.wasm.numThreads = count;
   // WASM on purpose: the WebGPU backend returns wrong vectors for this model, without any error
-  session = await ort.InferenceSession.create(new Uint8Array(weights), { executionProviders: ["wasm"] });
+  try {
+    session = await ort.InferenceSession.create(new Uint8Array(weights), { executionProviders: ["wasm"] });
+  } catch {
+    throw new Error("This browser cannot run the model on the device: it is too old, or there is not enough memory.");
+  }
   forget([model.file, file.file]);
   return { threads: ort.env.wasm.numThreads };
 }
@@ -68,7 +74,9 @@ async function pixels(blob) {
   const shrink = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)));
   width = Math.max(1, Math.round(width * shrink));
   height = Math.max(1, Math.round(height * shrink));
-  const ctx = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+  const ctx = self.OffscreenCanvas && new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("This browser is too old to identify images on the device.");
+  canvasIsFaithful(new OffscreenCanvas(8, 8).getContext("2d", { willReadFrequently: true }));
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
@@ -83,7 +91,7 @@ async function embed(rgb) {
 const keepCategory = (c) => (c ? (i) => index.m.sources[index.source[i]].category === c : null);
 
 const ACTIONS = {
-  load: ({ manifest }) => load(manifest),
+  load: ({ manifest, threads }) => load(manifest, threads),
   async identify({ blob }) {
     const t0 = performance.now();
     const { rgb, width, height } = await pixels(blob);

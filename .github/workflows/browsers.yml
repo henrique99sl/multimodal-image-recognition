@@ -1,0 +1,40 @@
+# The site in real browsers, on Linux and Windows. No secrets and no GPU: the language model is a stub.
+#   A branch that changes the page: its files, with the model and the index of the site that is online.
+#   By hand: exactly the site that is online.
+name: browsers
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["web/**", "tests/browsers/**", ".github/workflows/browsers.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browsers:
+    if: vars.HF_SPACE != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, install: "chromium firefox webkit", run: "chromium,firefox,webkit" }
+          - { os: windows-latest, install: "firefox webkit", run: "chrome,msedge,firefox,webkit" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run: { shell: bash }
+    env:
+      HF_SPACE: ${{ vars.HF_SPACE }}
+      LOCAL: ${{ github.event_name == 'push' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm install --no-save --ignore-scripts playwright@1.65.1
+      - run: npx playwright install --with-deps ${{ matrix.install }}
+      - name: Identify, connect to Qwen, explain
+        run: |
+          name=$(echo "$HF_SPACE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g')
+          node tests/browsers/check.mjs "https://$name.static.hf.space" "${{ matrix.run }}"
