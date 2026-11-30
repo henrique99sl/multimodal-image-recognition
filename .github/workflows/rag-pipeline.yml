@@ -6,16 +6,19 @@ on:
     inputs:
       minutes: { type: number, default: 30, description: Time budget of the ingestion }
       target: { type: number, default: 100000, description: Number of references to reach }
+      dry_run: { type: boolean, default: false, description: Read and evaluate only }
   workflow_dispatch:
     inputs:
       minutes: { type: number, default: 300, description: Time budget of the ingestion (max 330) }
       target: { type: number, default: 100000, description: Number of references to reach }
+      dry_run: { type: boolean, default: false, description: Read and evaluate only (writes nothing) }
 
 permissions:
   contents: read
 
 concurrency:
-  group: rag-pipeline     # never two ingestions at the same time on the same database
+  # Never two ingestions at the same time on the same database
+  group: rag-pipeline
   cancel-in-progress: false
 
 jobs:
@@ -29,6 +32,8 @@ jobs:
       QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       SAVE_JSON: "false"
+      # In a dry run PostgreSQL and the index refuse any write, whatever the steps do
+      READ_ONLY: ${{ inputs.dry_run }}
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Check the configuration
@@ -49,12 +54,19 @@ jobs:
           key: models-${{ hashFiles('app/embeddings.py') }}
       - name: Download the embedding models
         run: python -m app.embeddings
+      - name: "Dry run: what would be ingested and indexed"
+        if: inputs.dry_run
+        run: |
+          python -m app.cli bulk --dry-run
+          python -m app.cli index --dry-run --limit 200
       - name: Ingest references
+        if: ${{ !inputs.dry_run }}
         env:
           TARGET: ${{ inputs.target }}
           MINUTES: ${{ inputs.minutes }}
         run: python -m app.cli bulk --target "$TARGET" --minutes "$MINUTES"
       - name: Index pending analyses
+        if: ${{ !inputs.dry_run }}
         run: python -m app.cli index --limit 200
       - name: Evaluate and check the quality gates
         run: python -m app.evaluate run --per-source 100 --gates eval/gates.json --out evaluation.json --summary "$GITHUB_STEP_SUMMARY"

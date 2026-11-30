@@ -166,3 +166,31 @@ def test_weighted_datasets_are_read_more_often_and_stop_when_exhausted(store):
     rep = bulk.run(ix, 1000, 1, reader=reader, catalog=[heavy, B], ahead=1)
     assert [k for k, _ in reader.reads[:3]] == ["a", "a", "b"]
     assert rep.added == 24 and store["progress"] == {"a": 3, "b": 3}
+
+
+def test_plan_reports_the_next_step_and_writes_nothing(store, monkeypatch):
+    run(store, target=8)
+    before = (dict(store["items"]), dict(store["progress"]))
+
+    class R(Reader):
+        def read(self, s, b, length=None):
+            return super().read(s, b)
+    out = bulk.plan(R(broken=("b",)), [A, B])
+    assert out["total"] == 8 and "error" in out["sources"]["b"]
+    assert out["sources"]["a"] == {"blocks_done": 1, "blocks": 3, "read": 4, "valid": 4, "new": 4}
+    assert (store["items"], store["progress"]) == before
+
+
+def test_read_only_refuses_every_index_write(store, monkeypatch):
+    from app.config import settings
+    from app.index import ReadOnly
+
+    ix, _ = run(store)
+    monkeypatch.setattr(settings, "read_only", True)
+    assert ix.ensure() is False and ix.neighbors(vec("1.0", VISUAL_DIM), 1)  # reading still works
+    for write in (lambda: ix.add_references([], []), lambda: ix.remove("x"), lambda: ix.add({}, []),
+                  lambda: ix.sync(rebuild=True), lambda: bulk.run(ix, 999, 1, reader=Reader(), catalog=[
+                      replace(A, key="new")]), lambda: ImageIndex(QdrantClient(":memory:"), Embedder()).ensure()):
+        with pytest.raises(ReadOnly):
+            write()
+    assert ix.count() == 24

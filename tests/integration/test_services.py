@@ -106,3 +106,15 @@ def test_collection_is_configured_for_scale(index):
     cfg = index.client.get_collection("itest").config
     assert cfg.quantization_config.scalar.always_ram and cfg.params.vectors["visual"].on_disk
     assert {"kind", "labels", "category"} <= set(index.client.get_collection("itest").payload_schema)
+
+
+def test_read_only_is_enforced_by_postgres(index, monkeypatch):
+    import psycopg
+
+    monkeypatch.setattr(settings, "read_only", True)
+    with db.connect() as c:
+        assert db.kb_count(c) == 0 and db.kb_progress(c) == {}
+    for write in (lambda c: db.kb_set_progress(c, "x", 1), lambda c: db.kb_insert(c, "x", [("a", "00")], "k"),
+                  db.reset_index, lambda c: c.execute("CREATE TABLE should_not_exist (a int)")):
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction), db.connect() as c:
+            write(c)

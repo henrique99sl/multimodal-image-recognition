@@ -49,6 +49,15 @@ CANDIDATES = 50  # per vector, before fusion
 NAMESPACE = uuid.UUID("6f1d3c1e-5b0a-4c39-9a56-3f3a8c0f7d21")
 
 
+class ReadOnly(RuntimeError):
+    pass
+
+
+def writable() -> None:
+    if settings.read_only:
+        raise ReadOnly("READ_ONLY is on: the index cannot be changed")
+
+
 class NotIndexed(Exception):
     pass
 
@@ -144,6 +153,7 @@ class ImageIndex:
                 raise RuntimeError(
                     f"Collection '{self.collection}' has different vectors. Change QDRANT_COLLECTION.")
             return False
+        writable()
         self.client.create_collection(self.collection, vectors_config={
             name: qm.VectorParams(size=dim, distance=qm.Distance.COSINE, on_disk=True)
             for name, dim in VECTORS.items()},
@@ -168,6 +178,7 @@ class ImageIndex:
 
     def add(self, row: dict, visual: list[float]) -> None:
         """`row` is the `images` row plus `analysis_id` and `result` (Phase 1 JSON)."""
+        writable()
         res = row["result"]
         vectors = {"visual": visual}
         if text := description_text(res):
@@ -187,6 +198,7 @@ class ImageIndex:
 
     def add_references(self, rows: list[dict], vectors: list[list[float]]) -> None:
         """Dataset images with ground-truth labels (no model output involved)."""
+        writable()
         points = [qm.PointStruct(
             id=point_id(r["source_id"], "reference"),
             vector={"visual": v, SPARSE: sparse_vector(*lexical.document(" ".join(r["labels"])))},
@@ -209,6 +221,7 @@ class ImageIndex:
         return float(sum(a * b for a, b in zip(v, visual, strict=True))) if v else 0.0
 
     def remove(self, source_id: str) -> None:
+        writable()
         self.client.delete(self.collection, qm.PointIdsList(points=[point_id(source_id)]), wait=True)
 
     def sync(self, limit: int | None = None, rebuild: bool = False, report: IndexReport | None = None,
@@ -218,6 +231,7 @@ class ImageIndex:
         with db.connect() as conn:
             if not self.ensure(conn) and rebuild:
                 # Only the analyses: rebuilding the references would cost hours of downloads
+                writable()
                 self.client.delete(self.collection, qm.FilterSelector(filter=qm.Filter(
                     must=[qm.FieldCondition(key="kind", match=qm.MatchValue(value="analysis"))])), wait=True)
                 db.reset_analyses_index(conn)

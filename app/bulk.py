@@ -262,6 +262,31 @@ def run(index: ImageIndex, target: int, minutes: float = 60, only: list[str] | N
     return report
 
 
+def plan(reader: Reader | None = None, catalog: list[Source] | None = None) -> dict:
+    """What `run` would do next, without writing or embedding anything: it reads the next block of
+    each dataset, decodes it, and checks how many of its images are new."""
+    reader = reader or Reader()
+    with db.connect() as conn:
+        total, progress = db.kb_count(conn), db.kb_progress(conn)
+    out: dict = {"total": total, "sources": {}}
+    for s in catalog or CATALOG:
+        n = progress.get(s.key, 0)
+        try:
+            blocks, _ = reader.blocks(s)
+            limit = min(len(blocks), -(-s.cap // PAGE))
+            info = {"blocks_done": n, "blocks": limit}
+            if n < limit:
+                items = reader.read(s, blocks[spread(n, len(blocks))], length=PAGE)
+                ok = [i for i in items if i.array is not None and i.labels]
+                with db.connect() as conn:  # not held open during the download
+                    known = db.kb_known(conn, [i.sha256 for i in ok])
+                info |= {"read": len(items), "valid": len(ok), "new": sum(i.sha256 not in known for i in ok)}
+            out["sources"][s.key] = info
+        except Exception as e:  # noqa: BLE001
+            out["sources"][s.key] = {"error": f"{type(e).__name__}: {e}"[:200]}
+    return out
+
+
 def refetch(source_id: str) -> bytes:
     """Original bytes of one reference image. A single attempt: it runs while a user is waiting."""
     url = sources.hf_single(source_id, attempts=1).metadata["src"]

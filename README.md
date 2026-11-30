@@ -377,6 +377,17 @@ free quota, so leave `NIGHTLY_INGEST` unset there.
    Without them everything else runs and publishing is skipped. Without `GEMINI_API_KEY` in the Space,
    `/identify` answers from the evidence alone and `/analyze` is unavailable.
 
+### Dry run
+
+Runs the real pipeline without writing anything: reads the next block of every dataset, shows what would
+be ingested and indexed, and evaluates against the quality gates. PostgreSQL and the index refuse writes
+(`READ_ONLY`), so it is safe while an ingestion is running somewhere else. It never publishes.
+
+```bash
+gh workflow run rag-pipeline.yml -f dry_run=true
+python -m app.cli bulk --dry-run   # the same locally
+```
+
 ### Where the secrets live
 
 | Place | Used by | In the repository? |
