@@ -35,10 +35,14 @@ def test_threshold_limits_false_certainties_on_unknown_classes():
 
 
 def test_calibration_and_evaluation_never_share_rows():
-    for total in (500, 3669, 25250):
-        a, b = positions(total, 20, "calibrate"), positions(total, 20, "evaluate")
-        rows = lambda ps: {r for p in ps for r in range(p, p + 10)}  # noqa: E731
-        assert a and b and not rows(a) & rows(b)
+    rows = lambda ps: {r for p in ps for r in range(p, p + 10)}  # noqa: E731
+    for total in (25, 500, 3669, 5000, 5794, 8041, 25250):
+        for c in range(1, 41):  # the sizes may differ: that must not make them overlap
+            for e in range(1, 41):
+                a, b = positions(total, c, "calibrate"), positions(total, e, "evaluate")
+                assert a and b and not rows(a) & rows(b)
+                assert len(set(a)) == len(a) and max(a + b) + 10 <= total
+    assert positions(15, 3, "calibrate") == []  # too small to be divided
 
 
 def test_gates():
