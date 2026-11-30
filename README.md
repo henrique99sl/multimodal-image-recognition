@@ -250,6 +250,7 @@ unrecognizable images (`degraded_false_confirmed`). Recalibrate after large chan
 |---|---|---|
 | GET | `/` | Web app: upload an image and see the analysis |
 | POST | `/analyze` | Analyzes an image (multipart `file`). Stores nothing and needs no database |
+| GET | `/livez` | The process answers (touches no service) |
 | GET | `/health` | Status of the Vision LLM, OCR, database and Qdrant |
 | GET | `/datasets` | Available presets |
 | POST | `/ingest` | Processes a batch in the background, e.g. `{"source":"hf","preset":"mix","limit":40}` |
@@ -347,13 +348,14 @@ push to main ─► tests (unit + real PostgreSQL and Qdrant)
                    ├─► RAG pipeline: ingest ─► index ─► evaluate ─► quality gates
                    └─► Docker image: build ─► smoke test
                                           ▼  only if everything passed
-                              publish to the Space ─► health check
+                  publish to the server (and/or Space) ─► health check ─► rollback if it fails
 ```
 
 | Workflow | When | What |
 |---|---|---|
 | `ci.yml` | pull requests and other branches | Tests. No secrets |
 | `deploy.yml` | push to `main` | The whole diagram above |
+| `keepalive.yml` | twice a week | Reads from Qdrant, so that the free cluster is not suspended |
 | `rag-pipeline.yml` | called by `deploy.yml`, or by hand | Ingestion, indexing, evaluation and gates |
 | `ingest.yml` | every night, if the variable `NIGHTLY_INGEST` is `true` | Long ingestion, resuming where the last one stopped |
 
@@ -372,10 +374,39 @@ free quota, so leave `NIGHTLY_INGEST` unset there.
    python scripts/sync_secrets.py --dry-run   # names only
    python scripts/sync_secrets.py
    ```
-3. To publish the app, create a Space with the **Docker** SDK and add to `.env`, before syncing,
-   `HF_SPACE=user/name`, `HF_WRITE_TOKEN` (write access to that Space only) and an `ADMIN_API_KEY`.
-   Without them everything else runs and publishing is skipped. Without `GEMINI_API_KEY` in the Space,
-   `/identify` answers from the evidence alone and `/analyze` is unavailable.
+3. Optionally, publish the app (below). Without a server everything else runs and publishing is skipped.
+
+### Publish the site
+
+Backend and frontend are the same app: the server answers the page and the API, at the same address.
+
+**Server (free, always on): Oracle Cloud Always Free**, without a Vision LLM. `/identify` answers from
+the evidence alone and `/analyze` is unavailable. It does not need PostgreSQL and it only reads Qdrant.
+
+1. Create an Always Free `VM.Standard.A1.Flex` instance (2 OCPU, 12 GB, Ubuntu 24.04), paste
+   `deploy/cloud-init.yml` as its cloud-init script, and open TCP 80 and 443 in its security list.
+   Use a dedicated key: `ssh-keygen -t ed25519 -f ~/.ssh/mir_deploy -N ''`.
+2. The public name can be any domain that points to the instance. Without one, use its IP with
+   [sslip.io](https://sslip.io): `203-0-113-7.sslip.io`. HTTPS certificates are automatic.
+3. Check the fingerprint of the host key in the Oracle console, then:
+
+   ```bash
+   HOST=203-0-113-7.sslip.io
+   gh variable set SITE_HOST --body "$HOST"
+   ssh-keyscan -t ed25519 "$HOST" | gh variable set VM_KNOWN_HOSTS
+   gh secret set VM_SSH_KEY < ~/.ssh/mir_deploy
+   ```
+4. The next push to `main` publishes it. A version that does not answer is replaced by the previous one.
+   Optional: a read-only Qdrant key in the secret `QDRANT_READ_KEY`, so that the server cannot write.
+
+Free limits: Oracle can reclaim idle instances, and the free Qdrant cluster is suspended after a week
+without use and deleted after four (`keepalive.yml` reads from it twice a week).
+
+**Demonstrations with Qwen: this Mac.** `scripts/share_mac.sh` starts the app and a temporary public
+address (Cloudflare Quick Tunnel), read-only, while the window is open.
+
+**Hugging Face Space (paid).** Docker Spaces need a PRO account. With one, add `HF_SPACE=user/name`,
+`HF_WRITE_TOKEN` and an `ADMIN_API_KEY` to `.env` and run `sync_secrets.py`.
 
 ### Dry run
 

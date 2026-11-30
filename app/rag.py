@@ -141,7 +141,8 @@ def _justify(ev: Evidence, name: str) -> list[str]:
         return []
     names = {s.label, *(ev.vocabulary.family(s.label) if ev.vocabulary else [])}
     same = sum(bool(names & set(n.get("labels") or [])) for n in top)
-    out = [f"{same} of the {len(top)} most similar reference images are labeled '{s.label}' or a kind of it",
+    kind = " or a kind of it" if len(names) > 1 else ""
+    out = [f"{same} of the {len(top)} most similar reference images are labeled '{s.label}'{kind}",
            f"The closest reference image has a visual similarity of {ev.top_similarity:.2f}"]
     if ev.vocabulary:
         out.append(f"The match between the image and the name is {s.z:.1f} standard deviations from the average name")

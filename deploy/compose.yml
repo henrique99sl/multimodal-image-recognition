@@ -1,0 +1,42 @@
+# Public site on a small server without a GPU (e.g. Oracle Always Free, ARM): app + HTTPS proxy.
+# Sent and started by scripts/deploy_vm.sh. Read-only: it needs neither PostgreSQL nor a Vision LLM.
+name: mir
+services:
+  app:
+    build: ..
+    image: mir-app:latest
+    restart: unless-stopped
+    environment:
+      VISION_BACKEND: none
+      VISION_FALLBACK: ""
+      READ_ONLY: "true"
+      PUBLIC_SITE: "true"
+      TRUST_PROXY: "true"
+      INDEX_ON_INGEST: "false"
+      QDRANT_URL: ${QDRANT_URL:?}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?}
+    expose: ["7860"]
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    pids_limit: 256
+    healthcheck:   # /livez touches no service, so it does not use up the free quotas
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:7860/livez', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: { app: { condition: service_healthy } }
+    environment: { SITE_HOST: "${SITE_HOST:?}" }
+    ports: ["80:80", "443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+volumes:
+  caddy_data:    # certificates: survive deployments
+  caddy_config:

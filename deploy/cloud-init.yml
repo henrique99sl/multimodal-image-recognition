@@ -1,0 +1,12 @@
+#cloud-config
+# First boot of the server (Ubuntu 24.04). Paste it as the "cloud-init script" of the instance.
+# Contains no secrets. Ports 80 and 443 must also be open in the cloud provider's firewall.
+package_update: true
+packages: [docker.io, docker-compose-v2, docker-buildx, iptables-persistent, unattended-upgrades]
+runcmd:
+  - systemctl enable --now docker
+  - usermod -aG docker ubuntu
+  - install -d -o ubuntu -g ubuntu -m 750 /opt/mir
+  # Oracle's Ubuntu images reject everything except SSH
+  - iptables -I INPUT -p tcp -m multiport --dports 80,443 -m conntrack --ctstate NEW -j ACCEPT
+  - netfilter-persistent save
