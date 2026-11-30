@@ -252,6 +252,7 @@ unrecognizable images (`degraded_false_confirmed`). Recalibrate after large chan
 |---|---|---|
 | GET | `/` | Web app: upload an image and see the analysis |
 | POST | `/analyze` | Analyzes an image (multipart `file`). Stores nothing and needs no database |
+| GET | `/livez` | The process answers (touches no service) |
 | GET | `/health` | Status of the Vision LLM, OCR, database and Qdrant |
 | GET | `/datasets` | Available presets |
 | POST | `/ingest` | Processes a batch in the background, e.g. `{"source":"hf","preset":"mix","limit":40}` |
@@ -418,6 +419,32 @@ free quota, so leave `NIGHTLY_INGEST` unset there.
    python scripts/sync_secrets.py --dry-run   # names only
    python scripts/sync_secrets.py
    ```
+
+### Alternatives to the site without a server
+
+The same app also runs on a server, where the backend answers the page and the API at the same address.
+
+**A small server without a GPU**, without a Vision LLM: `/identify` answers from the evidence alone and
+`/analyze` is unavailable. It does not need PostgreSQL and it only reads Qdrant. Any Ubuntu 24.04 machine with
+2 CPUs and 12 GB works; `deploy/` was written for Oracle Cloud Always Free. It was never run on a real server.
+
+1. Create the instance with `deploy/cloud-init.yml` as its cloud-init script and open TCP 80 and 443.
+   Use a dedicated key: `ssh-keygen -t ed25519 -f ~/.ssh/mir_deploy -N ''`.
+2. The public name can be any domain that points to the instance. Without one, use its IP with
+   [sslip.io](https://sslip.io): `203-0-113-7.sslip.io`. HTTPS certificates are automatic.
+3. Check the fingerprint of the host key in the console of the provider, then:
+
+   ```bash
+   HOST=203-0-113-7.sslip.io
+   gh variable set SITE_HOST --body "$HOST"
+   ssh-keyscan -t ed25519 "$HOST" | gh variable set VM_KNOWN_HOSTS
+   gh secret set VM_SSH_KEY < ~/.ssh/mir_deploy
+   ```
+4. The next push to `main` publishes it. A version that does not answer is replaced by the previous one.
+   Optional: a read-only Qdrant key in the secret `QDRANT_READ_KEY`, so that the server cannot write.
+
+**Demonstrations with the Qwen of your Mac.** `scripts/share_mac.sh` starts the app and a temporary public
+address (Cloudflare Quick Tunnel, no account), read-only, while the window is open.
 
 ### Dry run
 
