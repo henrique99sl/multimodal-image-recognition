@@ -27,6 +27,21 @@ def _images(image: bytes | list[bytes]) -> list[bytes]:
     return image if isinstance(image, list) else [image]
 
 
+def json_instructions(schema: type[BaseModel]) -> str:
+    """For runtimes that cannot force the output to follow a schema: describe it in the prompt."""
+    return ("\n\nReturn a single JSON object and nothing else. It must follow this JSON Schema, with every "
+            f"field present:\n{json.dumps(strict_schema(schema), separators=(',', ':'))}")
+
+
+def parse_json(text: str, schema: type[T]) -> T:
+    """The object inside the answer of the model. What does not follow the schema is an error, never a guess."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        return schema.model_validate_json(text[start:end + 1] if 0 <= start < end else "")
+    except ValidationError as e:
+        raise VisionError(f"The model did not return a valid answer ({e.error_count()} problems)") from e
+
+
 class OllamaVision:
     def __init__(self) -> None:
         self.model = settings.ollama_model
@@ -121,7 +136,7 @@ BACKENDS = {"gemini": GeminiVision, "ollama": OllamaVision}
 
 def make_backend(name: str):
     if name not in BACKENDS:
-        raise VisionError(f"Unknown VISION_BACKEND: {name!r} (use gemini or ollama)")
+        raise VisionError(f"Unknown VISION_BACKEND: {name!r} (use gemini, ollama or none)")
     b = BACKENDS[name]()
     b.check()
     return b
@@ -131,6 +146,8 @@ class VisionRouter:
     """Primary backend + optional fallback."""
 
     def __init__(self) -> None:
+        if settings.vision_backend == "none":  # a server without a GPU: no model is ever called
+            raise VisionError("No Vision LLM on this server")
         self.primary = make_backend(settings.vision_backend)
         fb = settings.vision_fallback.strip()
         self.fallback = None

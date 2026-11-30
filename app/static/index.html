@@ -60,9 +60,8 @@ const LABEL = { null: "Dataset reference", undefined: "Dataset reference", confi
 const list = (xs) => xs && xs.length ? "<ul>" + xs.map((x) => `<li>${esc(x)}</li>`).join("") + "</ul>" : "<p class='sub'>—</p>";
 
 let current = null;
-// /identify (RAG) when the search index is configured, /analyze otherwise
-let MODE = "analyze";
-fetch("health").then((r) => r.json()).then((h) => { if (String(h.qdrant).startsWith("ok")) MODE = "identify"; }).catch(() => {});
+// /identify (RAG) unless the server says that there is no search index
+const MODE = fetch("livez").then((r) => r.json()).then((s) => s.identify === false ? "analyze" : "identify").catch(() => "identify");
 async function search(url, opts) {
   $("hits").textContent = "Searching…";
   try {
@@ -98,7 +97,7 @@ async function send(file) {
   $("result").textContent = "Analyzing…";
   const fd = new FormData(); fd.append("file", file);
   try {
-    const r = await fetch(MODE, { method: "POST", body: fd });
+    const r = await fetch(await MODE, { method: "POST", body: fd });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
     $("result").innerHTML = `
@@ -106,7 +105,8 @@ async function send(file) {
       <h2 style="margin:8px 0">${j.abstained ? "Not enough evidence to identify this image" : esc(j.identification)}</h2>
       ${j.mode === "evidence_only" ? "<p class='sub'>Answer based on retrieved evidence only (no Vision LLM available).</p>" : ""}
       ${j.mode && !j.calibrated ? "<p class='sub'>Evidence not calibrated: nothing can be confirmed.</p>" : ""}
-      <p>${esc(j.description)}</p>
+      ${j.description ? `<p>${esc(j.description)}</p>` : ""}
+      ${j.justification?.length ? `<h3>Why</h3>${list(j.justification)}` : ""}
       <h3>Category</h3><p>${esc(j.category)}</p>
       <h3>Objects</h3>${list((j.objects || []).map((o) => `${o.name} (${LABEL[o.identification_status] || o.identification_status})${o.visible_features?.length ? ": " + o.visible_features.join(", ") : ""}`))}
       ${j.best_supported ? `<h3>Best supported by the evidence</h3><p>${esc(j.best_supported.label)} <span class="badge ${esc(j.best_supported.status)}">${LABEL[j.best_supported.status]}</span></p>` : ""}

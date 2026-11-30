@@ -41,7 +41,9 @@ The dataset labels (for example, the COCO object categories) are kept in
 | `chartqa` | [HuggingFaceM4/ChartQA](https://huggingface.co/datasets/HuggingFaceM4/ChartQA) | Chart | Check the page |
 | `websight` | [HuggingFaceM4/WebSight](https://huggingface.co/datasets/HuggingFaceM4/WebSight) | Web page screenshot | CC BY 4.0 |
 
-Several of these datasets are distributed for research only, and some pages state no license.
+Several of these datasets are distributed for research only, and some pages state no license. The public
+site is a non-commercial demonstration: it publishes numeric descriptors, labels and links, never images,
+and it lists its sources. Do not use it commercially without checking each license.
 
 ## Using another dataset
 

@@ -48,6 +48,7 @@ def to_array(im: Image.Image) -> np.ndarray:
 
 class Embedder:
     key = MODEL_KEY
+    vision_file = "onnx/vision_model_fp16.onnx"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -77,12 +78,12 @@ class Embedder:
             return self._cache[repo, file]
 
     def image(self, path: Path) -> list[float]:
-        s = self._load("onnx", VISUAL_REPO, VISUAL_REV, "onnx/vision_model_fp16.onnx")
+        s = self._load("onnx", VISUAL_REPO, VISUAL_REV, self.vision_file)
         return _unit(s.run(["pooler_output"], {"pixel_values": preprocess(path)})[0])
 
     def arrays(self, x: np.ndarray, batch: int = 8) -> list[list[float]]:
         """Vectors for already preprocessed images (see `to_array`)."""
-        s = self._load("onnx", VISUAL_REPO, VISUAL_REV, "onnx/vision_model_fp16.onnx")
+        s = self._load("onnx", VISUAL_REPO, VISUAL_REV, self.vision_file)
         return [_unit(v) for i in range(0, len(x), batch)
                 for v in s.run(["pooler_output"], {"pixel_values": x[i:i + batch]})[0]]
 

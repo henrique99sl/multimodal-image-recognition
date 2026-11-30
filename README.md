@@ -12,7 +12,9 @@ visible with a Vision LLM. It returns structured JSON that separates what is
 - **RAG identification:** retrieves similar images from a knowledge base of labeled public
   datasets, checks every claim of the model against that evidence, and abstains when it is not enough.
 - **Zero cost:** the model, OCR, PostgreSQL, Qdrant and FastAPI are all free.
-- **Ready to deploy:** includes a small web app (`/`), an API (`/analyze`) and a Dockerfile.
+- **Public site without a server:** the model and the index run in the visitor's browser, on a free
+  static Space. An optional free Space adds explanations by Qwen2.5-VL.
+- **API:** a FastAPI app (`/analyze`, `/identify`, `/search`) and a Dockerfile, to run it yourself.
 
 ```
 Source (Hugging Face · Google Drive · local folder · upload)
@@ -338,6 +340,45 @@ statuses: `confirmed` (visually confirmed), `probable` (likely identification) o
 | `KEEP_IMAGES` | `false` | `true` keeps a local copy in `data/images/` |
 | `SAVE_JSON` | `true` | Also saves each result to `data/results/` |
 
+## Public site
+
+Free hosting has no room for a server with these models, so the site has none:
+
+```
+GitHub Actions                               Hugging Face static Space (free, no card, never sleeps)
+Qdrant ─► export ─► evaluate ─► gates ─────► page + SigLIP2 4-bit (55 MB) + index (30 MB)
+                                                        │ downloaded once, then cached
+                                                        ▼
+                                        browser: photo ─► vector ─► 100,000 references
+                                                 ─► calibrated evidence ─► status and why
+```
+
+- The photo never leaves the device. No key is published: Qdrant and Neon are only used to build.
+- `app/web.py` compresses the references (PCA to 256 dimensions, int8) and evaluates **exactly the published
+  files** against `eval/gates.json`. `web/core.js` is a port of `app/evidence.py`; `tests/test_web.py` and
+  `scripts/check_site.mjs` check that both give the same answers.
+- The model runs in WebAssembly. Do not switch to WebGPU: onnxruntime-web 1.31.1 returns wrong vectors for
+  this model there (cosine 0.69), without any error.
+- The 4-bit weights and the compression cost about 1 point of top-1 accuracy against the server version.
+- What the site does not have: OCR, search by free text (only by name), descriptions.
+
+```bash
+python -m app.web build --out dist            # export, evaluate and assemble (reads Qdrant)
+node scripts/check_site.mjs dist              # the browser code against Python, with the real model
+python -m http.server -d dist/site 8080       # try it (one thread; the Space enables four)
+python scripts/publish_site.py dist --dry-run # what would change in the Space
+python scripts/publish_site.py dist
+```
+
+### Explain Space (optional)
+
+`explain/` is a Gradio app for a free ZeroGPU Space. It runs `app.rag.identify` with Qwen2.5-VL 7B and
+Tesseract over the same exported index: the model describes and proposes, the evidence and the OCR rules
+decide the status. The site shows the button only if it was built with `--explain user/name`. The photo is
+sent only after the visitor presses it. GPU time is limited by Hugging Face for each visitor (2 minutes a day
+without an account, 5 with a free one), which is about three to four explanations a day for an anonymous
+visitor. The Space sleeps after 48 hours without visits and takes a few minutes to wake up.
+
 ## Continuous deployment (GitHub Actions)
 
 Every push to `main` is a deployment, and every deployment runs the RAG pipeline:
@@ -345,9 +386,10 @@ Every push to `main` is a deployment, and every deployment runs the RAG pipeline
 ```
 push to main ─► tests (unit + real PostgreSQL and Qdrant)
                    ├─► RAG pipeline: ingest ─► index ─► evaluate ─► quality gates
+                   │        └─► site: export ─► evaluate what is published ─► browser code = Python
                    └─► Docker image: build ─► smoke test
                                           ▼  only if everything passed
-                              publish to the Space ─► health check
+                              publish to the Spaces ─► check that they answer
 ```
 
 | Workflow | When | What |
@@ -356,6 +398,7 @@ push to main ─► tests (unit + real PostgreSQL and Qdrant)
 | `deploy.yml` | push to `main` | The whole diagram above |
 | `rag-pipeline.yml` | called by `deploy.yml`, or by hand | Ingestion, indexing, evaluation and gates |
 | `ingest.yml` | every night, if the variable `NIGHTLY_INGEST` is `true` | Long ingestion, resuming where the last one stopped |
+| `keepalive.yml` | Mondays and Thursdays | One read, so that the free Qdrant cluster is not suspended |
 
 The Vision LLM does not run in GitHub Actions (there is no GPU): the gates measure retrieval and evidence.
 Public repositories have unlimited free minutes. In a private one the nightly job would use up the
@@ -365,17 +408,16 @@ free quota, so leave `NIGHTLY_INGEST` unset there.
 
 1. Create the repository. In a public one, restrict the `production` environment to the `main` branch
    (**Settings > Environments**).
-2. Fill in `.env` with the cloud values (Neon, Qdrant Cloud, Hugging Face) and send them to the vaults:
+2. Create a **static** Space for the site and, if you want the explanations, a **Gradio** Space with ZeroGPU.
+   Add to `.env` (never to `.env.example`) `HF_SPACE`, `HF_EXPLAIN_SPACE` and `HF_WRITE_TOKEN`.
+   Without them everything else runs and publishing is skipped.
+3. Fill in the rest of `.env` with the cloud values (Neon, Qdrant Cloud, Hugging Face) and send them:
 
    ```bash
    gh auth login
    python scripts/sync_secrets.py --dry-run   # names only
    python scripts/sync_secrets.py
    ```
-3. To publish the app, create a Space with the **Docker** SDK and add to `.env`, before syncing,
-   `HF_SPACE=user/name`, `HF_WRITE_TOKEN` (write access to that Space only) and an `ADMIN_API_KEY`.
-   Without them everything else runs and publishing is skipped. Without `GEMINI_API_KEY` in the Space,
-   `/identify` answers from the evidence alone and `/analyze` is unavailable.
 
 ### Dry run
 
@@ -394,9 +436,9 @@ python -m app.cli bulk --dry-run   # the same locally
 |---|---|---|
 | `.env` | your computer | Never (`.gitignore`) |
 | GitHub Actions secrets | the workflows | No: encrypted, write-only, masked in the logs |
-| Space secrets | the deployed app | No: encrypted, write-only |
 
-They stay safe if the repository is public: pull requests from forks run only `ci.yml`, which has no
+The Spaces receive no secret. The job that publishes is the only one with the write token, and it has no
+database keys. They stay safe if the repository is public: pull requests from forks run only `ci.yml`, which has no
 secrets. After rotating a key, change `.env` and run `sync_secrets.py` again.
 
 ```bash

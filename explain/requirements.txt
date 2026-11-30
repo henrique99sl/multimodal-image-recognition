@@ -1,0 +1,15 @@
+# ZeroGPU supports PyTorch up to 2.13; `gradio` and `spaces` come with the Space
+torch==2.13.0
+torchvision==0.28.0
+transformers==5.22.1
+accelerate==1.15.0
+numpy>=1.26
+onnxruntime>=1.20
+tokenizers>=0.20
+Pillow>=11
+pillow-heif>=0.18
+pytesseract>=0.3.10
+pydantic-settings>=2.3
+psycopg[binary]>=3.2
+qdrant-client>=1.12
+httpx>=0.27
