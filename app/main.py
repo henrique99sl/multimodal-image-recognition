@@ -42,17 +42,18 @@ def get_router() -> VisionRouter:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if settings.db_enabled:
+    if settings.db_enabled and not settings.read_only:
         try:
             db.init_schema()
         except Exception as e:  # noqa: BLE001
             log.warning("Could not connect to PostgreSQL: %s", e)
     else:
-        log.info("No DATABASE_URL: only the /analyze endpoint is available")
+        log.info("No DATABASE_URL: /stats, /images and the batch endpoints are disabled")
     yield
 
 
-app = FastAPI(title="Multimodal Image Recognition — Phase 3", version="0.4.0", lifespan=lifespan)
+_hidden = {"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.public_site else {}
+app = FastAPI(title="Multimodal Image Recognition — Phase 3", version="0.4.0", lifespan=lifespan, **_hidden)
 _report = pipeline.RunReport()
 _ingest_lock = Lock()
 
@@ -91,33 +92,39 @@ async def analyze(file: UploadFile = File(...)):
         raise HTTPException(502, str(e)) from e
 
 
-@app.get("/health")
+@app.get("/livez")
+def livez():
+    """The process answers. Touches no service: it does not wake up the free database."""
+    return {"status": "ok", "identify": settings.qdrant_enabled}
+
+
+@app.get("/health", dependencies=[Depends(rate_limit)])
 def health():
-    out = {
+    """Status of each service. The reasons go to the log: they can contain host names."""
+    def state(name: str, check) -> str:
+        try:
+            return check()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Health check of %s failed: %s", name, getattr(e, "detail", e))
+            return "unavailable"
+
+    def database() -> str:
+        with db.connect() as conn:
+            conn.execute("SELECT 1")
+        return "ok"
+
+    def vision() -> str:
+        get_router()
+        return "ok"
+
+    return {
         "vision_backend": settings.vision_backend,
         "vision_fallback": settings.vision_fallback or None,
         "ocr_backend": resolve_backend(),
-        "database": "disabled",
-        "vision": "ok",
+        "database": state("database", database) if settings.db_enabled else "disabled",
+        "qdrant": state("qdrant", lambda: f"ok ({get_idx().count()} images)") if settings.qdrant_enabled else "disabled",
+        "vision": "disabled" if settings.vision_backend == "none" else state("vision", vision),
     }
-    if settings.db_enabled:
-        try:
-            with db.connect() as conn:
-                conn.execute("SELECT 1")
-            out["database"] = "ok"
-        except Exception as e:  # noqa: BLE001
-            out["database"] = str(e)
-    out["qdrant"] = "disabled"
-    if settings.qdrant_enabled:
-        try:
-            out["qdrant"] = f"ok ({get_idx().count()} images)"
-        except Exception as e:  # noqa: BLE001
-            out["qdrant"] = str(e)
-    try:
-        get_router()
-    except HTTPException as e:
-        out["vision"] = e.detail
-    return out
 
 
 # ------------------------------------------------------------------ Ingestion
@@ -176,7 +183,7 @@ def ingest(req: IngestRequest, background: BackgroundTasks):
     return {"message": "Ingestion started", "status": "/ingest/status"}
 
 
-@app.get("/ingest/status")
+@app.get("/ingest/status", dependencies=[Depends(rate_limit)])
 def ingest_status():
     return _report
 
@@ -295,21 +302,21 @@ def index_images(background: BackgroundTasks, limit: int | None = Query(None, ge
     return {"message": "Indexing started", "status": "/index/status"}
 
 
-@app.get("/index/status")
+@app.get("/index/status", dependencies=[Depends(rate_limit)])
 def index_status():
     return _index_report
 
 
 # ------------------------------------------------------------------ Queries
 
-@app.get("/stats")
+@app.get("/stats", dependencies=[Depends(rate_limit)])
 def stats():
     require_db()
     with db.connect() as conn:
         return db.stats(conn)
 
 
-@app.get("/images")
+@app.get("/images", dependencies=[Depends(rate_limit)])
 def list_images(
     source: str | None = None,
     status: str | None = None,
@@ -346,7 +353,7 @@ def similar(source_id: str, limit: int = Query(10, ge=1, le=100), filters: dict 
     return _search(get_idx().similar, source_id, limit, filters)
 
 
-@app.get("/images/{source_id:path}")
+@app.get("/images/{source_id:path}", dependencies=[Depends(rate_limit)])
 def image_detail(source_id: str):
     require_db()
     with db.connect() as conn:

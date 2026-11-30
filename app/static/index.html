@@ -60,9 +60,8 @@ const LABEL = { null: "Dataset reference", undefined: "Dataset reference", confi
 const list = (xs) => xs && xs.length ? "<ul>" + xs.map((x) => `<li>${esc(x)}</li>`).join("") + "</ul>" : "<p class='sub'>—</p>";
 
 let current = null;
-// /identify (RAG) when the search index is configured, /analyze otherwise
-let MODE = "analyze";
-fetch("health").then((r) => r.json()).then((h) => { if (String(h.qdrant).startsWith("ok")) MODE = "identify"; }).catch(() => {});
+// /identify (RAG) unless the server says that there is no search index
+const MODE = fetch("livez").then((r) => r.json()).then((s) => s.identify === false ? "analyze" : "identify").catch(() => "identify");
 async function search(url, opts) {
   $("hits").textContent = "Searching…";
   try {
@@ -98,7 +97,7 @@ async function send(file) {
   $("result").textContent = "Analyzing…";
   const fd = new FormData(); fd.append("file", file);
   try {
-    const r = await fetch(MODE, { method: "POST", body: fd });
+    const r = await fetch(await MODE, { method: "POST", body: fd });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
     $("result").innerHTML = `

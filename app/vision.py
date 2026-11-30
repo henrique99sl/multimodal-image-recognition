@@ -121,7 +121,7 @@ BACKENDS = {"gemini": GeminiVision, "ollama": OllamaVision}
 
 def make_backend(name: str):
     if name not in BACKENDS:
-        raise VisionError(f"Unknown VISION_BACKEND: {name!r} (use gemini or ollama)")
+        raise VisionError(f"Unknown VISION_BACKEND: {name!r} (use gemini, ollama or none)")
     b = BACKENDS[name]()
     b.check()
     return b
@@ -131,6 +131,8 @@ class VisionRouter:
     """Primary backend + optional fallback."""
 
     def __init__(self) -> None:
+        if settings.vision_backend == "none":  # a server without a GPU: no model is ever called
+            raise VisionError("No Vision LLM on this server")
         self.primary = make_backend(settings.vision_backend)
         fb = settings.vision_fallback.strip()
         self.fallback = None
