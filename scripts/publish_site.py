@@ -33,7 +33,6 @@ colorTo: gray
 sdk: static
 app_file: index.html
 pinned: false
-license: mit
 short_description: Identifies images in your browser, with evidence
 custom_headers:
   cross-origin-embedder-policy: require-corp
