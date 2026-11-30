@@ -41,6 +41,6 @@ def test_dry_run_sends_nothing(run):
 
 @pytest.mark.parametrize("text", [
     GOOD.replace("db.example", "localhost"), GOOD.replace("HF_TOKEN=token-value", "HF_TOKEN="),
-    GOOD + "HF_SPACE=me/app\nADMIN_API_KEY=short\n"])
+    GOOD + "HF_SPACE=me/app\n", GOOD + "HF_EXPLAIN_SPACE=me/explain\n"])
 def test_refuses_incomplete_or_local_configuration(run, text):
     assert run(text) == (1, [])

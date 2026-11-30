@@ -1,5 +1,5 @@
-# Every push to main is a deployment: tests -> RAG pipeline + image -> publish -> smoke test.
-# Nothing is published if the tests, the image or a RAG quality gate fails.
+# Every push to main is a deployment: tests -> RAG pipeline -> build and evaluate the site -> publish.
+# Nothing is published if the tests, a quality gate or the comparison with the browser code fails.
 name: deploy
 on:
   push:
@@ -37,14 +37,52 @@ jobs:
           timeout 60 bash -c 'until curl -sf localhost:7860/health; do sleep 1; done' || { docker logs app; exit 1; }
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:7860/index)" = 403
 
-  publish:
-    needs: [rag, image]
+  site:
+    # Reads the references, evaluates exactly what will be published and assembles it. It cannot publish.
+    needs: rag
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    environment: production
+    env:
+      QDRANT_URL: ${{ secrets.QDRANT_URL }}
+      QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_EXPLAIN_SPACE: ${{ vars.HF_EXPLAIN_SPACE }}
+      READ_ONLY: "true"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements-ingest.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: models-${{ hashFiles('app/embeddings.py') }}
+      - name: Export, evaluate and assemble
+        run: python -m app.web build --out dist --explain "$HF_EXPLAIN_SPACE"
+      - name: The browser code gives the same answers as Python
+        run: node scripts/check_site.mjs dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: |
+            dist/site
+            dist/explain
+          retention-days: 3
+
+  publish:
+    needs: [site, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: production
     env:
       HF_WRITE_TOKEN: ${{ secrets.HF_WRITE_TOKEN }}
       HF_SPACE: ${{ vars.HF_SPACE }}
+      HF_EXPLAIN_SPACE: ${{ vars.HF_EXPLAIN_SPACE }}
     steps:
       - name: Is there a Space to publish to?
         id: space
@@ -58,11 +96,17 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.space.outputs.ready == 'true'
         with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        if: steps.space.outputs.ready == 'true'
+        with: { name: site, path: dist }
       - uses: actions/setup-python@v5
         if: steps.space.outputs.ready == 'true'
         with: { python-version: "3.12" }
       - run: pip install huggingface_hub httpx
         if: steps.space.outputs.ready == 'true'
-      - name: Publish to the Space and wait for it to be healthy
+      - name: Publish the site and wait until it answers
         if: steps.space.outputs.ready == 'true'
-        run: python scripts/deploy_space.py
+        run: python scripts/publish_site.py dist
+      - name: Publish the Explain Space
+        if: steps.space.outputs.ready == 'true' && vars.HF_EXPLAIN_SPACE != ''
+        run: python scripts/publish_site.py dist --explain

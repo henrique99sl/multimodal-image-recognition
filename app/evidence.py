@@ -205,12 +205,14 @@ class Evidence:
         return Support(label, p, status, z, v, known)
 
     def candidates(self, limit: int = 8) -> list[Support]:
-        """Labels worth considering: voted by the neighbors or best matching the image."""
+        """Labels worth considering: voted by the neighbors or best matching the image, and their
+        generic names (no reference is labeled just "bird": the answer when the species is not clear)."""
         labels = sorted(self.votes, key=lambda k: -self.votes[k])[:10]
         if self._scores is not None:
             labels += [self.vocabulary.labels[i] for i in np.argsort(-self._scores)[:10]]
+            labels += sorted({p for x in labels for p in self.vocabulary.parents.get(x, ())})
         found = [self.support(x) for x in dict.fromkeys(labels)]
-        return sorted(found, key=lambda s: -s.support)[:limit]
+        return sorted(found, key=lambda s: -round(s.support, 4))[:limit]  # rounded: ties keep their order
 
     def rerank(self, hits: list[dict], limit: int = 6) -> list[dict]:
         """Cross-modal reranking: image similarity plus how well the labels of each reference

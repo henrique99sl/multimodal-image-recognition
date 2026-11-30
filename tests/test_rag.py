@@ -219,3 +219,11 @@ def test_evidence_only_says_why(index, tmp_path):
     assert out["category"] == "object_photo" and out["justification"][0].startswith("4 of the 8 ")
     out = rag.identify(index, photo(tmp_path, red=100), None)
     assert (out["abstained"], out["category"], out["justification"]) == (True, "ambiguous", [])
+
+
+def test_generic_name_is_a_candidate_even_if_no_reference_has_it(index):
+    """Birds labeled only by species: without a clear species, the answer can still be "bird"."""
+    index._vocabulary = Vocabulary(LABELS, index._vocabulary.vectors, {"giraffe": {"tree"}})
+    v = vec("giraffe", VISUAL_DIM)
+    ev = Evidence(v, [{"similarity": 0.9, "labels": ["giraffe"]}], index._vocabulary, CAL, index.embedder)
+    assert "tree" in [s.label for s in ev.candidates(50)] and "tree" not in ev.votes

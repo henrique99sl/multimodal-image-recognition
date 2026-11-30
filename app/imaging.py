@@ -52,7 +52,7 @@ def validate(path: Path, min_side: int, max_mb: int) -> ImageInfo:
             im = ImageOps.exif_transpose(im)
             w, h = im.size
     except Exception as e:  # noqa: BLE001
-        raise InvalidImage(f"not a valid image: {e}") from e
+        raise InvalidImage("not a valid image") from e  # the original text may show a server path
     if min(w, h) < min_side:
         raise InvalidImage(f"image too small ({w}x{h})")
     return ImageInfo(sha256=sha256_file(path), width=w, height=h, size_bytes=size)

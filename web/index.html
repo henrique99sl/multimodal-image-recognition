@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Identifies what a photo shows, inside your browser, and says what is confirmed and what is only likely.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data: https://datasets-server.huggingface.co https://*.hf.co; connect-src 'self' https://huggingface.co https://*.hf.co https://datasets-server.huggingface.co https://*.hf.space; base-uri 'none'; form-action 'none'">
+<title>Image recognition with evidence</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23135c4c'/%3E%3Cpath d='M9 17l5 5 9-12' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>What does this image show?</h1>
+    <p class="lead">An answer only counts as <b class="confirmed">confirmed</b> when the evidence supports it. Otherwise it is <b class="probable">likely</b>, or the system says that it does not know.</p>
+  </header>
+
+  <noscript><p class="notice">This page needs JavaScript: the identification runs inside your browser.</p></noscript>
+
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept="image/*">
+    <strong>Choose, drop or paste an image</strong>
+    <span>JPG, PNG or WebP. HEIC only opens in Safari.</span>
+  </label>
+  <p class="notice" id="status" role="status"></p>
+  <progress id="bar" max="100" value="0" aria-label="Download" hidden></progress>
+
+  <section id="out" class="grid" hidden>
+    <figure><img id="preview" alt="The image you chose"><figcaption id="size"></figcaption></figure>
+    <div id="result" aria-live="polite"></div>
+  </section>
+
+  <section id="find">
+    <h2>Search the references</h2>
+    <form id="searchForm" class="tools">
+      <input id="q" list="labels" aria-label="Name to search for" placeholder="Search by name, for example samoyed" maxlength="80" autocomplete="off" required>
+      <datalist id="labels"></datalist>
+      <select id="cat" aria-label="Category">
+        <option value="">All categories</option><option value="object_photo">Photos</option><option value="document">Documents</option>
+        <option value="screenshot">Screenshots</option><option value="diagram">Diagrams</option><option value="equipment">Tools</option>
+      </select>
+      <button>Search</button>
+      <button type="button" id="like" hidden>Similar to my image</button>
+    </form>
+    <div id="hits" aria-live="polite"></div>
+  </section>
+
+  <footer>
+    <details><summary>How it works, and what it cannot do</summary>
+      <p>Your browser downloads a vision model (SigLIP2) and a compressed index of reference images from public datasets. It looks for the most similar references, compares the image with the text of every name, and combines both into a calibrated level of support. Thresholds were fitted on images that are not in the index.</p>
+      <ul id="metrics"></ul>
+      <p>It knows a closed list of names: something outside that list should be reported as unknown, or as a more general name. It recognizes what something looks like, so it cannot read text or tell exact models apart. Do not use it for decisions about health, safety or identity.</p>
+    </details>
+    <details><summary>Privacy</summary>
+      <p>The identification happens on your device and the photo is not sent anywhere. Reference images are only loaded from Hugging Face if you ask to see them.<span id="privacyExplain" hidden> The photo leaves your device only if you press “Explain with a language model” and accept: a reduced copy then goes to a Hugging Face Space.</span></p>
+    </details>
+    <details><summary>Data sources</summary>
+      <p>This is a non-commercial demonstration. It does not redistribute any image: it keeps numeric descriptors, labels and links. Each dataset belongs to its authors and keeps its own license; several are limited to non-commercial research.</p>
+      <ul id="datasets"></ul>
+    </details>
+    <p class="fine" id="built"></p>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

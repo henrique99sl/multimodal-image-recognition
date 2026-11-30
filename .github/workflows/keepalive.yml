@@ -1,0 +1,20 @@
+# The free Qdrant cluster is suspended after a week without use and deleted after four.
+name: keepalive
+on:
+  schedule:
+    - cron: "23 5 * * 1,4"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      QDRANT_URL: ${{ secrets.QDRANT_URL }}
+      QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+    steps:
+      - name: Count the points (a read)
+        run: |  # the key goes through stdin: arguments are visible to every process
+          printf 'header = "api-key: %s"\n' "$QDRANT_API_KEY" | curl -fsS --max-time 60 --retry 3 -K - \
+            -H 'Content-Type: application/json' -d '{"exact": false}' \
+            "$QDRANT_URL/collections/multimodal_v2/points/count" | grep -q '"count":[1-9]'

@@ -1,11 +1,10 @@
-"""Send the secrets in .env to the cloud vaults, without ever printing them.
+"""Send the secrets in .env to GitHub Actions, without ever printing them.
 
   python scripts/sync_secrets.py --dry-run   shows what would be sent (names only)
   python scripts/sync_secrets.py             sends them
 
-Vaults (both free and encrypted, and values cannot be read back):
-  GitHub Actions secrets    used by the workflows; needs the GitHub CLI (`gh auth login`)
-  Hugging Face Space        used by the deployed app; only if HF_SPACE and HF_WRITE_TOKEN are in .env
+They are encrypted there and cannot be read back. Needs the GitHub CLI (`gh auth login`). The public
+Spaces receive no secret at all: the site has no server, and the Explain Space does not need any.
 Run it again after rotating a key.
 """
 import argparse
@@ -16,8 +15,7 @@ from urllib.parse import urlparse
 
 ENV = Path(__file__).resolve().parent.parent / ".env"
 GITHUB = ["DATABASE_URL", "QDRANT_URL", "QDRANT_API_KEY", "HF_TOKEN", "HF_WRITE_TOKEN"]
-SPACE = ["DATABASE_URL", "QDRANT_URL", "QDRANT_API_KEY", "ADMIN_API_KEY"]
-MIN_ADMIN_KEY = 24
+VARIABLES = ["HF_SPACE", "HF_EXPLAIN_SPACE"]
 
 
 def read_env(text: str) -> dict[str, str]:
@@ -34,9 +32,9 @@ def problems(env: dict[str, str]) -> list[str]:
     for k in ("DATABASE_URL", "QDRANT_URL"):
         if env.get(k) and urlparse(env[k]).hostname in ("localhost", "127.0.0.1", "::1", None):
             out.append(f"{k} points to this computer: the cloud cannot reach it")
-    if env.get("HF_SPACE") and len(env.get("ADMIN_API_KEY", "")) < MIN_ADMIN_KEY:
-        out.append(f"ADMIN_API_KEY needs at least {MIN_ADMIN_KEY} characters "
-                   "(python -c 'import secrets; print(secrets.token_urlsafe(32))')")
+    for k in VARIABLES:
+        if env.get(k) and not env.get("HF_WRITE_TOKEN"):
+            out.append(f"{k} needs HF_WRITE_TOKEN to publish to it")
     return out
 
 
@@ -45,19 +43,10 @@ def to_github(env: dict[str, str]) -> None:
         if env.get(name):  # through stdin: arguments are visible to every process
             subprocess.run(["gh", "secret", "set", name], input=env[name], text=True, check=True, capture_output=True)
             print("GitHub secret:", name)
-    if env.get("HF_SPACE"):
-        subprocess.run(["gh", "variable", "set", "HF_SPACE", "--body", env["HF_SPACE"]], check=True, capture_output=True)
-        print("GitHub variable: HF_SPACE")
-
-
-def to_space(env: dict[str, str]) -> None:
-    from huggingface_hub import HfApi
-
-    api = HfApi(token=env["HF_WRITE_TOKEN"])
-    for name in SPACE:
+    for name in VARIABLES:
         if env.get(name):
-            api.add_space_secret(env["HF_SPACE"], name, env[name])
-            print("Space secret:", name)
+            subprocess.run(["gh", "variable", "set", name, "--body", env[name]], check=True, capture_output=True)
+            print("GitHub variable:", name)
 
 
 def main() -> int:
@@ -71,23 +60,17 @@ def main() -> int:
     if found := problems(env):
         print("Nothing was sent:", *found, sep="\n- ", file=sys.stderr)
         return 1
-    space = bool(env.get("HF_SPACE") and env.get("HF_WRITE_TOKEN"))
     if a.dry_run:
-        print("GitHub:", ", ".join(k for k in GITHUB if env.get(k)))
-        print("Space:", ", ".join(k for k in SPACE if env.get(k)) if space else "skipped (no HF_SPACE / HF_WRITE_TOKEN)")
+        print("Secrets:", ", ".join(k for k in GITHUB if env.get(k)))
+        print("Variables:", ", ".join(k for k in VARIABLES if env.get(k)) or "none")
         return 0
     try:
         to_github(env)
-        if space:
-            to_space(env)
     except FileNotFoundError:
         print("The GitHub CLI (gh) is not installed", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as e:  # its message has the command, never the value
         print("GitHub refused:", e.stderr.strip()[:300], file=sys.stderr)
-        return 1
-    except Exception as e:  # noqa: BLE001 - the text could include a value
-        print("The Space refused:", type(e).__name__, file=sys.stderr)
         return 1
     return 0
 

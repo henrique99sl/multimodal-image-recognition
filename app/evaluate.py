@@ -276,11 +276,11 @@ def ratio(a: float, b: float) -> float | None:
     return round(a / b, 4) if b else None
 
 
-def evaluate(index: ImageIndex, reader: Reader, per_source: int) -> dict:
+def evaluate(index: ImageIndex, reader: Reader, per_source: int, data: list[Sample] | None = None) -> dict:
     cal, vocab = load_calibration(index.embedder.key), Vocabulary.load(index.embedder.key)
     if not cal.usable or vocab is None:
         raise RuntimeError("There is no calibration for the current models: run `python -m app.evaluate calibrate`")
-    spaces, data = label_spaces(reader), samples(index, reader, per_source, "evaluate")
+    spaces, data = label_spaces(reader), data or samples(index, reader, per_source, "evaluate")
     if not data:
         raise RuntimeError("No held-out images could be read")
     rng = np.random.default_rng(0)

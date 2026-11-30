@@ -126,6 +126,12 @@ def _most_specific(found: list[Support], vocabulary: Vocabulary | None) -> Suppo
     return next((s for s in found if s.status == best.status and best.label in parents.get(s.label, ())), best)
 
 
+def _more_specific(ev: Evidence, name: str) -> str | None:
+    """A kind of the answer that is only likely: "bird" is confirmed, "house wren" is probable."""
+    parents = ev.vocabulary.parents if ev.vocabulary else {}
+    return next((s.label for s in ev.candidates() if s.status == IdStatus.probable and name in parents.get(s.label, ())), None)
+
+
 def _category(ev: Evidence) -> str:
     """Category of most of the closest references; ambiguous without a clear majority."""
     top = [n.get("category") for n in ev.neighbors[:JUSTIFY_WITH]]
@@ -200,13 +206,24 @@ def identify(index: ImageIndex, path: Path, router=None, question: str = "") -> 
             checks.append("Vision LLM unavailable: answer built from the evidence alone")
     if result["mode"] == "evidence_only":
         result.update(_evidence_only(ev))
+    return {
+        **_with_evidence(result, ev, refs, supports),
+        "needs_review": result["identification_status"] != IdStatus.confirmed.value or bool(checks),
+        "ocr": {"available": ocr.available, "engine": ocr.engine, "text": ocr.text, "n_lines": ocr.n_lines},
+        "grounding_checks": checks,
+        "duration_ms": int((time.perf_counter() - t0) * 1000),
+    }
+
+
+def _with_evidence(result: dict, ev: Evidence, refs: list[dict], supports: list[dict]) -> dict:
+    """The answer plus everything it is based on. `web/core.js` returns the same structure."""
     status = IdStatus(result["identification_status"])
     best = next(iter(ev.candidates(1)), None)
     return {
         **result,
         "abstained": status == IdStatus.unidentifiable,
+        "more_specific": None if status == IdStatus.unidentifiable else _more_specific(ev, result["identification"]),
         "justification": [] if status == IdStatus.unidentifiable else _justify(ev, result["identification"]),
-        "needs_review": status != IdStatus.confirmed or bool(checks),
         "calibrated": ev.calibration.usable and ev.vocabulary is not None,
         # What the evidence supports, even if the model named something else or abstained
         "best_supported": best.as_dict() if best and best.status != IdStatus.unidentifiable else None,
@@ -214,10 +231,13 @@ def identify(index: ImageIndex, path: Path, router=None, question: str = "") -> 
                      "top_similarity": round(ev.top_similarity, 4)},
         "references": [{k: r.get(k) for k in ("ref", "source_id", "link", "labels", "dataset", "rerank_score")}
                        | {"similarity": round(r["similarity"], 4)} for r in refs],
-        "ocr": {"available": ocr.available, "engine": ocr.engine, "text": ocr.text, "n_lines": ocr.n_lines},
-        "grounding_checks": checks,
-        "duration_ms": int((time.perf_counter() - t0) * 1000),
     }
+
+
+def evidence_result(ev: Evidence, refs: list[dict]) -> dict:
+    """Answer without OCR nor LLM: what the site computes in the browser."""
+    refs = [{**r, "ref": f"R{i}"} for i, r in enumerate(refs, 1)]
+    return _with_evidence({"mode": "evidence_only", "model": None, **_evidence_only(ev)}, ev, refs, [])
 
 
 def identify_bytes(index: ImageIndex, data: bytes, router=None, question: str = "") -> dict:
