@@ -1,4 +1,4 @@
-"""Optional Space of the public site: Qwen2.5-VL describes an image and answers a question about it.
+"""Optional Space of the public site: Qwen2.5-VL describes an image and reads its text.
 
 It runs on ZeroGPU (free). Everything except the model is the code of the app: the same evidence,
 OCR and rules decide the status, so the model can describe but cannot confirm anything by itself.
@@ -17,6 +17,7 @@ import logging
 from pathlib import Path
 
 import gradio as gr
+import pytesseract
 import torch
 from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -34,8 +35,11 @@ log = logging.getLogger("explain")
 MODEL = os.environ.get("EXPLAIN_MODEL", "Qwen/Qwen2.5-VL-7B-Instruct")
 REVISION = os.environ.get("EXPLAIN_REVISION", "cc594898137f460bfe9f0759e9844b3ce807cfb5")
 DEVICE = os.environ.get("EXPLAIN_DEVICE", "cuda")
-MAX_IMAGE_MB, MAX_QUESTION, MAX_TOKENS, GPU_SECONDS = 4, 300, 1200, 50
+# A call is refused if the visitor has less than GPU_SECONDS left, even if it would use less
+MAX_IMAGE_MB, MAX_QUESTION, MAX_TOKENS, GPU_SECONDS = 4, 300, 800, 30
 
+if "eng" not in pytesseract.get_languages():  # part numbers are checked against the OCR text: never start without it
+    raise RuntimeError("Tesseract is not installed")
 processor = AutoProcessor.from_pretrained(MODEL, revision=REVISION)
 model = AutoModelForImageTextToText.from_pretrained(MODEL, revision=REVISION, dtype=torch.bfloat16).to(DEVICE).eval()
 index = WebIndex(Path(__file__).parent / "data")
@@ -80,7 +84,7 @@ with gr.Blocks(title="Explain an image", analytics_enabled=False) as demo:
     gr.Markdown("### Explain an image\nThis is the language model behind the **Explain** button of the image "
                 "recognition site. Photos are processed in memory and deleted at the end of each request.")
     image = gr.Textbox(label="Image (data URI)", max_lines=1)
-    question = gr.Textbox(label="Question", max_lines=2)
+    question = gr.Textbox(label="What to pay attention to", max_lines=2)
     out = gr.JSON(label="Answer")
     gr.Button("Explain").click(explain, [image, question], out, api_name="explain", concurrency_limit=2)
 

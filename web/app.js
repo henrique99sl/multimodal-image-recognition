@@ -160,12 +160,12 @@ async function explain(base, file, question) {
 
 function explainPanel(m, file) {
   if (!/^https:\/\/[a-z0-9-]+\.hf\.space$/.test(m.explain ?? "")) return [];
-  const question = h("textarea", { rows: 2, maxLength: 300, placeholder: "Optional: what do you want to know about it?" });
-  question.setAttribute("aria-label", "Question");
+  const question = h("textarea", { rows: 2, maxLength: 300, placeholder: "Optional: what should it pay attention to?" });
+  question.setAttribute("aria-label", "What to pay attention to");
   const go = h("button", { type: "button", className: "main" }, "Send a reduced copy and explain");
   const out = h("div", {});
   const panel = h("details", { className: "panel" }, h("summary", {}, "Explain with a language model"),
-    h("p", { className: "muted" }, "Qwen2.5-VL describes the image and answers a question. This sends a reduced copy of your photo, without its location data, to a Hugging Face Space. The Space does not keep it. Free GPU time is limited: a few explanations per day for each visitor."),
+    h("p", { className: "muted" }, "Qwen2.5-VL describes the image and reads its text. What it says is still checked against the evidence. This sends a reduced copy of your photo, without its location data, to a Hugging Face Space. The Space does not keep it. Free GPU time is limited: a few explanations per day for each visitor, about 20 seconds each."),
     question, h("div", { className: "row" }, go), out);
   go.onclick = async () => {
     go.disabled = true;

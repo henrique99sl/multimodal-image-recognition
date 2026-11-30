@@ -376,7 +376,8 @@ python scripts/publish_site.py dist
 Tesseract over the same exported index: the model describes and proposes, the evidence and the OCR rules
 decide the status. The site shows the button only if it was built with `--explain user/name`. The photo is
 sent only after the visitor presses it. GPU time is limited by Hugging Face for each visitor (2 minutes a day
-without an account, 5 with a free one).
+without an account, 5 with a free one), which is about three to four explanations a day for an anonymous
+visitor. The Space sleeps after 48 hours without visits and takes a few minutes to wake up.
 
 ## Continuous deployment (GitHub Actions)
 
