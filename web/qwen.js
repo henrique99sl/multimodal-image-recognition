@@ -1,11 +1,10 @@
 // Optional language model: a Hugging Face Space that runs Qwen2.5-VL. Plain fetch and <img>, without Workers,
 // WebAssembly or recent APIs, so that it also works in browsers that cannot run the model on the device.
-import { canvasIsFaithful } from "./canvas.js";
+import { canvasIsFaithful, withImage } from "./canvas.js";
 
 const SIDE = 1024, CHECK = 20_000, EXPLAIN = 180_000, WAKE = 10 * 60_000, PAUSE = 5_000;
 const MAX = 5.5e6;  // the Space refuses more; only a browser that writes PNG instead of JPEG gets there
 const BROKEN = ["BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR", "NO_APP_FILE", "PAUSED", "DELETING"];
-export const UNREADABLE = "This browser cannot read that image. Try JPG, PNG or WebP (iPhone HEIC photos only open in Safari).";
 
 export const available = (m) => /^https:\/\/[a-z0-9-]+\.hf\.space$/.test(m.explain ?? "");
 
@@ -55,27 +54,20 @@ export async function connect(m, signal, onWaking) {
 }
 
 /** A smaller JPEG. Encoding it again also drops the EXIF data (location). */
-async function reduced(file) {
-  const img = new Image(), url = URL.createObjectURL(file);
-  try {
-    img.src = url;
-    await img.decode().catch(() => { throw new Error(UNREADABLE); });
-    const k = Math.min(1, SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
-    canvas.width = canvas.height = 8;
-    canvasIsFaithful(ctx);
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const out = canvas.toDataURL("image/jpeg", 0.9);
-    if (out.length > MAX) throw new Error("This browser cannot make a copy of the photo that is small enough. Try a smaller photo or another browser.");
-    return out;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+const reduced = (file) => withImage(file, (img) => {
+  const k = Math.min(1, SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+  canvas.width = canvas.height = 8;
+  canvasIsFaithful(ctx);
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const out = canvas.toDataURL("image/jpeg", 0.9);
+  if (out.length > MAX) throw new Error("This browser cannot make a copy of the photo that is small enough. Try a smaller photo or another browser.");
+  return out;
+});
 
 export async function explain(m, file, question, signal) {
   const data = [await reduced(file), question];

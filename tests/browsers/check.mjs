@@ -136,6 +136,16 @@ async function scenarios(type, options, url, image, run) {
       check(!errors.length, errors.join("; "));
       await ctx.close();
     });
+    await run("identify without a canvas in the worker", async () => {
+      const { ctx, page } = await open(browser, {}, {});
+      await page.route("**/worker.js", async (route) => route.fulfill({ status: 200, body: `${await (await fetch(route.request().url())).text()}\ndelete self.OffscreenCanvas;`,
+        headers: { "content-type": "text/javascript", "cross-origin-embedder-policy": "require-corp", "cross-origin-resource-policy": "same-origin" } }));
+      await page.reload();
+      await page.locator("#file").setInputFiles(file);
+      await page.locator("#result .badge, #result .error").first().waitFor({ timeout: IDENTIFY });
+      check(/Confirmed[^]*receipt/i.test(await page.locator("#result").innerText()), "the receipt was not identified");
+      await ctx.close();
+    });
     await run("Qwen without the model of the device (old browser)", async () => {
       const { ctx, page, seen } = await open(browser, {}, {}, () => { delete globalThis.Worker; });
       await page.locator("#file").setInputFiles(file);

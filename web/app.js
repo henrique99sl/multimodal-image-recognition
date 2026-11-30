@@ -1,3 +1,4 @@
+import { pagePixels } from "./canvas.js";
 import * as qwen from "./qwen.js";
 
 const $ = (id) => document.getElementById(id);
@@ -160,7 +161,7 @@ async function send(file) {
   $("result").replaceChildren(h("p", { className: "muted" }, "Identifying…"));
   try {
     await load();
-    const j = await call("identify", { blob: file });
+    const j = (await call("identify", { blob: file })) ?? (await call("identify", { image: await pagePixels(file) }));
     if (mine !== turn) return;  // another image was chosen meanwhile
     $("size").textContent = `${j.image.width} × ${j.image.height}`;
     $("result").replaceChildren(answer(j));

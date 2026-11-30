@@ -1,9 +1,8 @@
 // Runs the model and the search outside the page, so that it never freezes.
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { canvasIsFaithful } from "./canvas.js";
+import { UNREADABLE, canvasIsFaithful, drawSize, readPixels } from "./canvas.js";
 import { Index, identify, matchLabels, resize, searchLabels, tensor, unit } from "./core.js";
 
-const MAX_PIXELS = 16e6;  // phones cannot draw larger canvases
 let index, session, last = null;
 
 async function cached(file, size, onBytes) {
@@ -62,25 +61,21 @@ async function load(manifest, threads) {
 }
 
 async function pixels(blob) {
+  if (!blob) return null;
+  const small = self.OffscreenCanvas && new OffscreenCanvas(8, 8).getContext("2d", { willReadFrequently: true });
+  if (!small || !self.createImageBitmap) return null;  // the page reads the image instead
   let bitmap;
   try {
     bitmap = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   } catch {
-    throw new Error("This browser cannot read that image. Try JPG, PNG or WebP (iPhone HEIC photos only open in Safari).");
+    throw new Error(UNREADABLE);
   }
-  let { width, height } = bitmap;
-  const full = { width, height };
-  if (Math.min(width, height) < 64) throw new Error(`The image is too small (${width}x${height}): at least 64x64 is needed`);
-  const shrink = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)));
-  width = Math.max(1, Math.round(width * shrink));
-  height = Math.max(1, Math.round(height * shrink));
-  const ctx = self.OffscreenCanvas && new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("This browser is too old to identify images on the device.");
-  canvasIsFaithful(new OffscreenCanvas(8, 8).getContext("2d", { willReadFrequently: true }));
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(bitmap, 0, 0, width, height);
+  canvasIsFaithful(small);
+  const size = drawSize(bitmap.width, bitmap.height);
+  const ctx = new OffscreenCanvas(size.w, size.h).getContext("2d", { willReadFrequently: true });
+  const out = readPixels(ctx, bitmap, size);
   bitmap.close();
-  return { ...full, rgb: resize(ctx.getImageData(0, 0, width, height).data, width, height) };
+  return out;
 }
 
 async function embed(rgb) {
@@ -92,10 +87,11 @@ const keepCategory = (c) => (c ? (i) => index.m.sources[index.source[i]].categor
 
 const ACTIONS = {
   load: ({ manifest, threads }) => load(manifest, threads),
-  async identify({ blob }) {
+  async identify({ blob, image }) {
     const t0 = performance.now();
-    const { rgb, width, height } = await pixels(blob);
-    last = await embed(rgb);
+    const { data, w, h, width, height } = image ?? (await pixels(blob)) ?? {};
+    if (!data) return null;
+    last = await embed(resize(data, w, h));
     const result = identify(index, last);
     return { ...result, image: { width, height }, duration_ms: Math.round(performance.now() - t0) };
   },
