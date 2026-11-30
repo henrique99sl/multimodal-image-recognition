@@ -1,8 +1,8 @@
 // Runs the model and the search outside the page, so that it never freezes.
 import * as ort from "./ort/ort.wasm.min.mjs";
+import { UNREADABLE, canvasIsFaithful, drawSize, readPixels } from "./canvas.js";
 import { Index, identify, matchLabels, resize, searchLabels, tensor, unit } from "./core.js";
 
-const MAX_PIXELS = 16e6;  // phones cannot draw larger canvases
 let index, session, last = null;
 
 async function cached(file, size, onBytes) {
@@ -37,42 +37,45 @@ async function forget(keep) {
   for (const k of (await store?.keys().catch(() => [])) ?? []) if (!keep.some((f) => k.url.endsWith(`/${f}`))) await store.delete(k);
 }
 
-async function load(manifest) {
+async function load(manifest, threads) {
   const { model, index: file } = manifest, total = model.bytes + file.bytes;
+  const count = self.crossOriginIsolated && threads !== 1 ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   let got = 0, sent = -1;
   const onBytes = (n) => {
     got += n;
     const percent = Math.floor((100 * got) / total);
-    if (percent !== sent) self.postMessage({ type: "progress", percent: (sent = percent), total });
+    if (percent !== sent) self.postMessage({ type: "progress", percent: (sent = percent), total, threads: count });
   };
   const [weights, refs] = await Promise.all([cached(model.file, model.bytes, onBytes), cached(file.file, file.bytes, onBytes)]);
   index = new Index(manifest, refs);
   ort.env.wasm.wasmPaths = new URL("./ort/", self.location.href).href;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  ort.env.wasm.numThreads = count;
   // WASM on purpose: the WebGPU backend returns wrong vectors for this model, without any error
-  session = await ort.InferenceSession.create(new Uint8Array(weights), { executionProviders: ["wasm"] });
+  try {
+    session = await ort.InferenceSession.create(new Uint8Array(weights), { executionProviders: ["wasm"] });
+  } catch {
+    throw new Error("This browser cannot run the model on the device: it is too old, or there is not enough memory.");
+  }
   forget([model.file, file.file]);
   return { threads: ort.env.wasm.numThreads };
 }
 
 async function pixels(blob) {
+  if (!blob) return null;
+  const small = self.OffscreenCanvas && new OffscreenCanvas(8, 8).getContext("2d", { willReadFrequently: true });
+  if (!small || !self.createImageBitmap) return null;  // the page reads the image instead
   let bitmap;
   try {
     bitmap = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   } catch {
-    throw new Error("This browser cannot read that image. Try JPG, PNG or WebP (iPhone HEIC photos only open in Safari).");
+    throw new Error(UNREADABLE);
   }
-  let { width, height } = bitmap;
-  const full = { width, height };
-  if (Math.min(width, height) < 64) throw new Error(`The image is too small (${width}x${height}): at least 64x64 is needed`);
-  const shrink = Math.min(1, Math.sqrt(MAX_PIXELS / (width * height)));
-  width = Math.max(1, Math.round(width * shrink));
-  height = Math.max(1, Math.round(height * shrink));
-  const ctx = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(bitmap, 0, 0, width, height);
+  canvasIsFaithful(small);
+  const size = drawSize(bitmap.width, bitmap.height);
+  const ctx = new OffscreenCanvas(size.w, size.h).getContext("2d", { willReadFrequently: true });
+  const out = readPixels(ctx, bitmap, size);
   bitmap.close();
-  return { ...full, rgb: resize(ctx.getImageData(0, 0, width, height).data, width, height) };
+  return out;
 }
 
 async function embed(rgb) {
@@ -83,11 +86,12 @@ async function embed(rgb) {
 const keepCategory = (c) => (c ? (i) => index.m.sources[index.source[i]].category === c : null);
 
 const ACTIONS = {
-  load: ({ manifest }) => load(manifest),
-  async identify({ blob }) {
+  load: ({ manifest, threads }) => load(manifest, threads),
+  async identify({ blob, image }) {
     const t0 = performance.now();
-    const { rgb, width, height } = await pixels(blob);
-    last = await embed(rgb);
+    const { data, w, h, width, height } = image ?? (await pixels(blob)) ?? {};
+    if (!data) return null;
+    last = await embed(resize(data, w, h));
     const result = identify(index, last);
     return { ...result, image: { width, height }, duration_ms: Math.round(performance.now() - t0) };
   },

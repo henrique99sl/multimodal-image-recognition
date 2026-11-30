@@ -1,0 +1,19 @@
+{$SITE_HOST} {
+	encode gzip
+	request_body {
+		max_size 25MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "default-src 'none'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+		-Server
+	}
+	# Caddy replaces X-Forwarded-For with the real client address: it cannot be forged
+	reverse_proxy app:7860 {
+		transport http {
+			response_header_timeout 120s
+		}
+	}
+}

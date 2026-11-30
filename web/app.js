@@ -1,8 +1,12 @@
+import { pagePixels } from "./canvas.js";
+import * as qwen from "./qwen.js";
+
 const $ = (id) => document.getElementById(id);
 const STATUS = { confirmed: "Confirmed", probable: "Likely", unidentifiable: "Not identified" };
 const CATEGORY = { object_photo: "photo", document: "document", screenshot: "screenshot", diagram: "diagram", equipment: "tools",
   electronic_component: "electronic component", ambiguous: "unclear" };
-const EXPLAIN_SIDE = 1024, EXPLAIN_TIMEOUT = 180_000;
+const CANNOT_RUN = "This browser cannot run the model on the device";  // the same text as in worker.js
+const TOO_OLD = "This browser cannot identify images on the device. Update it or use another one.";
 
 /** Builds elements with text nodes only: nothing that comes from data can become markup. */
 function h(tag, props = {}, ...children) {
@@ -18,25 +22,37 @@ const mb = (n) => Math.round(n / 1e6);
 
 // ---------------------------------------------------------------- Worker
 
-const worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
+let worker = null, calls = 0;
 const pending = new Map();
-let calls = 0;
-worker.onmessage = ({ data }) => {
-  if (data.type === "progress") {
-    $("bar").hidden = data.percent >= 100;
-    $("bar").value = data.percent;
-    $("status").textContent = data.percent < 100 ? `Preparing: ${data.percent}% of ${mb(data.total)} MB` : "Starting the model…";
-    return;
-  }
-  const p = pending.get(data.id);
-  pending.delete(data.id);
-  data.error ? p?.reject(new Error(data.error)) : p?.resolve(data.result);
-};
-worker.onerror = (e) => {
-  for (const p of pending.values()) p.reject(new Error(e.message || "This browser cannot run the model"));
+
+function stopWorker(reason) {
+  worker?.terminate();
+  worker = null;  // the next call starts another one
+  for (const p of pending.values()) p.reject(new Error(reason));
   pending.clear();
-};
+}
+
+function startWorker() {
+  worker = new Worker(new URL("worker.js", import.meta.url), { type: "module" });
+  worker.onmessage = ({ data }) => {
+    if (data.type === "progress") {
+      $("bar").hidden = data.percent >= 100;
+      $("bar").value = data.percent;
+      $("status").textContent = data.percent < 100 ? `Preparing: ${data.percent}% of ${mb(data.total)} MB` : "Starting the model…";
+      clearTimeout(starting);
+      if (data.percent >= 100 && data.threads > 1) starting = setTimeout(() => stopWorker(`${CANNOT_RUN}: it took too long to start.`), START);
+      return;
+    }
+    const p = pending.get(data.id);
+    pending.delete(data.id);
+    data.error ? p?.reject(new Error(data.error)) : p?.resolve(data.result);
+  };
+  worker.onerror = () => { loading = null; stopWorker(TOO_OLD); };
+}
+
 const call = (action, args = {}) => new Promise((resolve, reject) => {
+  if (!globalThis.Worker || !globalThis.WebAssembly) return reject(new Error(TOO_OLD));
+  if (!worker) startWorker();
   const id = ++calls;
   pending.set(id, { resolve, reject });
   worker.postMessage({ id, action, ...args });
@@ -47,13 +63,36 @@ const manifest = fetch("data/manifest.json", { cache: "no-cache" }).then((r) => 
   return r.json();
 });
 
-let loading = null;
+// Chrome 112 and older never finish starting several threads, and phones with little memory may refuse them.
+// Then it starts again with one, and remembers it.
+const START = 15_000;
+const oneThread = { get: () => { try { return localStorage.getItem("threads") === "1"; } catch { return false; } },
+  set: () => { try { localStorage.setItem("threads", "1"); } catch { /* private window */ } } };
+let loading = null, starting = null;
+
+async function start(m) {
+  if (globalThis.crossOriginIsolated && !oneThread.get()) {
+    try {
+      return await call("load", { manifest: m });
+    } catch (e) {
+      if (!e.message.startsWith(CANNOT_RUN)) throw e;  // a failed download has nothing to do with threads
+      stopWorker(e.message);
+    } finally {
+      clearTimeout(starting);
+    }
+    const r = await call("load", { manifest: m, threads: 1 });
+    oneThread.set();
+    return r;
+  }
+  return call("load", { manifest: m, threads: 1 });
+}
+
 function load() {
-  return loading ??= manifest.then((m) => call("load", { manifest: m })).then((r) => {
+  return loading ??= manifest.then(start).then((r) => {
     $("bar").hidden = true;
     $("status").textContent = "Ready. Everything runs on this device.";
     return r;
-  }).catch((e) => { loading = null; $("bar").hidden = true; throw e; });
+  }).catch((e) => { loading = null; $("bar").hidden = true; $("status").textContent = ""; throw e; });
 }
 
 // ---------------------------------------------------------------- References
@@ -115,71 +154,95 @@ async function send(file) {
   const mine = ++turn;
   current = file;
   $("out").hidden = false;
+  resetExplanation();
   URL.revokeObjectURL($("preview").src);
   $("preview").src = URL.createObjectURL(file);
   $("size").textContent = "";
   $("result").replaceChildren(h("p", { className: "muted" }, "Identifying…"));
   try {
     await load();
-    const j = await call("identify", { blob: file });
+    const j = (await call("identify", { blob: file })) ?? (await call("identify", { image: await pagePixels(file) }));
     if (mine !== turn) return;  // another image was chosen meanwhile
     $("size").textContent = `${j.image.width} × ${j.image.height}`;
-    $("result").replaceChildren(answer(j), ...explainPanel(await manifest, file));
+    $("result").replaceChildren(answer(j));
     $("like").hidden = false;
   } catch (e) {
-    if (mine === turn) $("result").replaceChildren(error(e));
+    if (mine !== turn) return;
+    const alternative = await manifest.then(qwen.available, () => false);
+    $("result").replaceChildren(error(e), ...(alternative ? [h("p", { className: "muted" }, "You can still connect to Qwen, which does not depend on this device.")] : []));
   }
 }
 
-// ---------------------------------------------------------------- Explain (optional; the photo leaves the device)
+// ---------------------------------------------------------------- Qwen (optional; the photo leaves the device)
 
-async function reduced(file) {
-  const bitmap = await createImageBitmap(file), k = Math.min(1, EXPLAIN_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = h("canvas", { width: Math.round(bitmap.width * k), height: Math.round(bitmap.height * k) });
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);  // re-encoding also drops the EXIF data (location)
-  return canvas.toDataURL("image/jpeg", 0.9);
+const OFF = "Optional. Qwen2.5-VL describes the photo and reads its text, and the evidence still decides what is confirmed. It runs on a free Hugging Face Space, so a reduced copy of the photo leaves this device, but only when you press “Explain with Qwen”. About three explanations per day.";
+const QWEN = {
+  off: ["Not connected", "unidentifiable", "Connect to Qwen"],
+  connecting: ["Connecting…", "probable", "Cancel"],
+  on: ["Connected", "confirmed", "Disconnect"],
+  failed: ["Not available", "unidentifiable", "Try again"],
+};
+let qwenLink = "off", connecting = null, asking = null;
+
+function setQwen(state, text) {
+  qwenLink = state;
+  const [label, look, action] = QWEN[state];
+  $("qwenState").textContent = label;
+  $("qwenState").className = `badge ${look}`;
+  $("qwenText").textContent = text;
+  $("qwenButton").textContent = action;
+  $("ask").hidden = state !== "on";
+  $("askConnect").hidden = state === "on";
+  $("askConnect").disabled = state === "connecting";
+  $("askConnect").textContent = state === "connecting" ? "Connecting to Qwen…" : "Connect to Qwen to explain this photo";
 }
 
-async function explain(base, file, question) {
-  const stop = AbortSignal.timeout(EXPLAIN_TIMEOUT);
-  const start = await fetch(`${base}/gradio_api/call/explain`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ data: [await reduced(file), question] }), signal: stop, referrerPolicy: "no-referrer" });
-  if (!start.ok) throw new Error(start.status === 429 ? "Too many requests" : "The Space is not answering. It may be waking up: try again in a minute.");
-  const { event_id } = await start.json();
-  const r = await fetch(`${base}/gradio_api/call/explain/${encodeURIComponent(event_id)}`, { signal: stop });
-  const events = (await r.text()).split("\n\n").map((e) => ({ event: e.match(/^event: (.*)$/m)?.[1], data: e.match(/^data: (.*)$/m)?.[1] }));
-  const done = events.find((e) => e.event === "complete");
-  if (!done) throw new Error("The free GPU time of today is used up, or the Space failed. The answer above does not depend on it.");
-  const [j] = JSON.parse(done.data);
-  if (j.error) throw new Error(j.error);
-  return j;
+async function connectQwen() {
+  const mine = connecting = new AbortController();
+  setQwen("connecting", "Connecting. No image is sent.");
+  try {
+    await qwen.connect(await manifest, mine.signal, () => {
+      if (mine === connecting) $("qwenText").textContent = "Qwen is asleep and is waking up. It takes a few minutes; you can keep using the page.";
+    });
+    if (mine === connecting) setQwen("on", "Choose a photo and press “Explain with Qwen”. Nothing is sent before that.");
+  } catch (e) {
+    if (mine === connecting) setQwen("failed", e.message);
+  }
 }
 
-function explainPanel(m, file) {
-  if (!/^https:\/\/[a-z0-9-]+\.hf\.space$/.test(m.explain ?? "")) return [];
-  const question = h("textarea", { rows: 2, maxLength: 300, placeholder: "Optional: what should it pay attention to?" });
-  question.setAttribute("aria-label", "What to pay attention to");
-  const go = h("button", { type: "button", className: "main" }, "Send a reduced copy and explain");
-  const out = h("div", {});
-  const panel = h("details", { className: "panel" }, h("summary", {}, "Explain with a language model"),
-    h("p", { className: "muted" }, "Qwen2.5-VL describes the image and reads its text. What it says is still checked against the evidence. This sends a reduced copy of your photo, without its location data, to a Hugging Face Space. The Space does not keep it. Free GPU time is limited: a few explanations per day for each visitor, about 20 seconds each."),
-    question, h("div", { className: "row" }, go), out);
-  go.onclick = async () => {
-    go.disabled = true;
-    out.replaceChildren(h("p", { className: "notice" }, "Asking the model. It may take a minute…"));
-    try {
-      out.replaceChildren(answer(await explain(m.explain, file, question.value)));
-    } catch (e) {
-      out.replaceChildren(error(e.name === "TimeoutError" ? new Error("It took too long. Try again later.")
-        : e instanceof TypeError ? new Error("The Space could not be reached. The answer above does not depend on it.") : e));
-    }
-    go.disabled = false;
-  };
-  return [panel];
+function disconnectQwen() {
+  connecting?.abort();
+  connecting = null;
+  asking?.abort();
+  setQwen("off", OFF);
 }
+
+function resetExplanation() {
+  asking?.abort();
+  asking = null;
+  $("explained").replaceChildren();
+  $("send").disabled = false;
+}
+
+async function askQwen() {
+  const mine = asking = new AbortController();
+  $("send").disabled = true;
+  $("explained").replaceChildren(h("p", { className: "notice" }, "Asking Qwen. It may take a minute…"));
+  let shown;
+  try {
+    shown = answer(await qwen.explain(await manifest, current, $("question").value, mine.signal));
+  } catch (e) {
+    shown = error(mine.signal.aborted ? new Error("Cancelled.") : e);
+  }
+  if (mine !== asking) return;  // another photo was chosen meanwhile
+  $("explained").replaceChildren(shown);
+  $("send").disabled = false;
+}
+
+$("qwenButton").addEventListener("click", () => (qwenLink === "on" || qwenLink === "connecting" ? disconnectQwen() : connectQwen()));
+$("askConnect").addEventListener("click", connectQwen);
+$("send").addEventListener("click", askQwen);
+setQwen("off", OFF);
 
 // ---------------------------------------------------------------- Search
 
@@ -221,7 +284,7 @@ manifest.then(async (m) => {
   $("datasets").append(...Object.values(m.datasets).map((d) => h("li", {}, link(`https://huggingface.co/datasets/${d.dataset}`, d.dataset),
     ` (${d.images.toLocaleString("en")} references)`)));
   $("built").textContent = `Index built on ${m.built.slice(0, 10)}. Model: SigLIP2 base, Google, Apache 2.0.`;
-  $("privacyExplain").hidden = !m.explain;
+  for (const id of ["privacyExplain", "qwen", "explain"]) $(id).hidden = !qwen.available(m);
   const files = [m.model, m.index];
   const store = await globalThis.caches?.open("data-v1").catch(() => null);
   const have = await Promise.all(files.map((f) => store?.match(new URL(`data/${f.file}`, location.href).href)));

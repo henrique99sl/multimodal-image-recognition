@@ -23,7 +23,7 @@ a { color: var(--accent); }
 b.confirmed { color: var(--ok); } b.probable { color: var(--warn); }
 .drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 44px 20px; text-align: center; cursor: pointer;
   background: var(--card); border: 1.5px dashed var(--accent); border-radius: 14px; }
-.drop:hover, .drop.over { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.drop:hover, .drop.over { background: var(--ok-bg); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .drop:focus-within, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .drop span, .notice, .fine, figcaption, .muted { color: var(--muted); font-size: 14px; }
@@ -45,12 +45,15 @@ button.main { background: var(--accent); border-color: var(--accent); color: var
 .row, .tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; } .tools input { flex: 1 1 240px; }
 .refs { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px; margin-top: 12px; }
 .ref { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; } .ref img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--line); margin-bottom: 5px; }
-#result details.panel { border: 1px solid var(--line); }
+#qwen { display: flex; gap: 20px; align-items: center; justify-content: space-between; } #qwen h2 { font-size: 16px; margin: 0 0 4px; }
+#qwen p { margin: 0; max-width: 68ch; } #qwen button { flex: none; } #qwenState { margin-left: 6px; }
+#explain textarea + p { margin: 8px 0 12px; } #explained:not(:empty) { margin-top: 16px; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 20px; }
 .panel textarea { width: 100%; font: inherit; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: inherit; resize: vertical; }
 details { border-top: 1px solid var(--line); padding: 12px 0; } summary { cursor: pointer; font-weight: 600; }
 details > :not(summary) { max-width: 72ch; margin-top: 10px; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-width: none !important; }
-footer { margin-top: 56px; } #result details { margin-top: 20px; }
+footer { margin-top: 56px; } #result details, #explained details { margin-top: 20px; }
 
-@media (max-width: 720px) { main { padding-top: 24px; } .grid { grid-template-columns: minmax(0, 1fr); } .drop { padding: 30px 16px; } }
+@media (max-width: 720px) { main { padding-top: 24px; } .grid { grid-template-columns: minmax(0, 1fr); } .drop { padding: 30px 16px; }
+  #qwen { flex-direction: column; align-items: stretch; } }

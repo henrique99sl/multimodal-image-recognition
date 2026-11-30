@@ -1,6 +1,7 @@
 """Site without a server: the exported index, and the JavaScript against the Python code.
 No network and no models. The comparisons need Node (always present in the CI)."""
 import json
+import re
 import shutil
 import subprocess
 from base64 import b64decode, b64encode
@@ -201,3 +202,11 @@ def test_the_page_keeps_photos_on_the_device():
         text = (folder / name).read_text()
         assert "http" not in text.replace("https://huggingface.co/datasets/", "") and "XMLHttpRequest" not in text
     assert parents  # the generic names come from the catalog, not from the page
+
+
+def test_every_module_of_the_page_is_published():
+    """A module that is imported but not in the list would only fail in production."""
+    folder = web.ROOT / "web"
+    text = "".join((folder / name).read_text() for name in web.PAGE_FILES)
+    used = set(re.findall(r"""["'](?:\./)?([\w-]+\.(?:js|css))["']""", text))
+    assert used <= set(web.PAGE_FILES) and {p.name for p in folder.iterdir()} == set(web.PAGE_FILES)

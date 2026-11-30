@@ -110,3 +110,24 @@ jobs:
       - name: Publish the Explain Space
         if: steps.space.outputs.ready == 'true' && vars.HF_EXPLAIN_SPACE != ''
         run: python scripts/publish_site.py dist --explain
+
+  publish-server:
+    # Only with a server of your own (README): without SITE_HOST the job does not even start
+    if: vars.SITE_HOST != ''
+    needs: [rag, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    env:
+      SITE_HOST: ${{ vars.SITE_HOST }}
+      VM_USER: ${{ vars.VM_USER || 'ubuntu' }}
+      VM_KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      QDRANT_URL: ${{ secrets.QDRANT_URL }}
+      QDRANT_READ_KEY: ${{ secrets.QDRANT_READ_KEY }}
+      QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Publish to the server and check the public address
+        run: bash scripts/deploy_vm.sh

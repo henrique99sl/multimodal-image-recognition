@@ -306,7 +306,8 @@ function justify(ev, name) {
   if (!top.length) return [];
   const s = ev.support(name), names = new Set([s.label, ...ev.vocabulary.family(s.label)]);
   const same = top.filter((n) => n.labels.some((x) => names.has(x))).length;
-  return [`${same} of the ${top.length} most similar reference images are labeled '${s.label}' or a kind of it`,
+  const kind = names.size > 1 ? " or a kind of it" : "";
+  return [`${same} of the ${top.length} most similar reference images are labeled '${s.label}'${kind}`,
     `The closest reference image has a visual similarity of ${ev.topSimilarity.toFixed(2)}`,
     `The match between the image and the name is ${s.z.toFixed(1)} standard deviations from the average name`];
 }

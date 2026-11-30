@@ -252,6 +252,7 @@ unrecognizable images (`degraded_false_confirmed`). Recalibrate after large chan
 |---|---|---|
 | GET | `/` | Web app: upload an image and see the analysis |
 | POST | `/analyze` | Analyzes an image (multipart `file`). Stores nothing and needs no database |
+| GET | `/livez` | The process answers (touches no service) |
 | GET | `/health` | Status of the Vision LLM, OCR, database and Qdrant |
 | GET | `/datasets` | Available presets |
 | POST | `/ingest` | Processes a batch in the background, e.g. `{"source":"hf","preset":"mix","limit":40}` |
@@ -374,10 +375,27 @@ python scripts/publish_site.py dist
 
 `explain/` is a Gradio app for a free ZeroGPU Space. It runs `app.rag.identify` with Qwen2.5-VL 7B and
 Tesseract over the same exported index: the model describes and proposes, the evidence and the OCR rules
-decide the status. The site shows the button only if it was built with `--explain user/name`. The photo is
-sent only after the visitor presses it. GPU time is limited by Hugging Face for each visitor (2 minutes a day
-without an account, 5 with a free one), which is about three to four explanations a day for an anonymous
-visitor. The Space sleeps after 48 hours without visits and takes a few minutes to wake up.
+decide the status. The site offers **Connect to Qwen** only if it was built with `--explain user/name`.
+Connecting checks that the Space answers, and wakes it up if needed, without sending any image. The photo is
+sent only when the visitor presses **Explain with Qwen**. GPU time is limited by Hugging Face for each visitor
+(2 minutes a day without an account, 5 with a free one): an anonymous visitor got three explanations in a day.
+The Space sleeps after 48 hours without visits and takes a few minutes to wake up.
+
+### Browsers
+
+| | Needs | Otherwise |
+|---|---|---|
+| Identification on the device | Chrome or Edge 91, Firefox 114, Safari 16.4 (iOS included), or newer | The page says so, and Qwen remains |
+| Connect to Qwen | Chrome or Edge 86, Firefox 79, Safari 14, or newer | The page asks for an update |
+
+The versions come from the APIs that the code uses. Tried on Linux: Chromium 101 and 112 identify, with one thread
+(several never finish starting there, so the page starts again after 15 seconds), and Firefox 98 and 111 and WebKit
+15.4 and 16.4 cannot identify but can use Qwen. Firefox with `resistFingerprinting` (Tor, LibreWolf) returns
+random pixels: the page detects it and refuses to answer. HEIC photos only open in Safari.
+
+`browsers.yml` runs `tests/browsers/check.mjs` on Linux (Chromium, Firefox, WebKit) and Windows (Chrome, Edge,
+Firefox, WebKit) with the real model and a stub of Qwen, including browsers without the modern APIs and phone
+sizes. It can also be run on a Mac, as described at the top of the file.
 
 ## Continuous deployment (GitHub Actions)
 
@@ -398,6 +416,7 @@ push to main ─► tests (unit + real PostgreSQL and Qdrant)
 | `deploy.yml` | push to `main` | The whole diagram above |
 | `rag-pipeline.yml` | called by `deploy.yml`, or by hand | Ingestion, indexing, evaluation and gates |
 | `ingest.yml` | every night, if the variable `NIGHTLY_INGEST` is `true` | Long ingestion, resuming where the last one stopped |
+| `browsers.yml` | changes of the page in other branches, or by hand | The site in real browsers, on Linux and Windows |
 | `keepalive.yml` | Mondays and Thursdays | One read, so that the free Qdrant cluster is not suspended |
 
 The Vision LLM does not run in GitHub Actions (there is no GPU): the gates measure retrieval and evidence.
@@ -418,6 +437,32 @@ free quota, so leave `NIGHTLY_INGEST` unset there.
    python scripts/sync_secrets.py --dry-run   # names only
    python scripts/sync_secrets.py
    ```
+
+### Alternatives to the site without a server
+
+The same app also runs on a server, where the backend answers the page and the API at the same address.
+
+**A small server without a GPU**, without a Vision LLM: `/identify` answers from the evidence alone and
+`/analyze` is unavailable. It does not need PostgreSQL and it only reads Qdrant. Any Ubuntu 24.04 machine with
+2 CPUs and 12 GB works; `deploy/` was written for Oracle Cloud Always Free. It was never run on a real server.
+
+1. Create the instance with `deploy/cloud-init.yml` as its cloud-init script and open TCP 80 and 443.
+   Use a dedicated key: `ssh-keygen -t ed25519 -f ~/.ssh/mir_deploy -N ''`.
+2. The public name can be any domain that points to the instance. Without one, use its IP with
+   [sslip.io](https://sslip.io): `203-0-113-7.sslip.io`. HTTPS certificates are automatic.
+3. Check the fingerprint of the host key in the console of the provider, then:
+
+   ```bash
+   HOST=203-0-113-7.sslip.io
+   gh variable set SITE_HOST --body "$HOST"
+   ssh-keyscan -t ed25519 "$HOST" | gh variable set VM_KNOWN_HOSTS
+   gh secret set VM_SSH_KEY < ~/.ssh/mir_deploy
+   ```
+4. The next push to `main` publishes it. A version that does not answer is replaced by the previous one.
+   Optional: a read-only Qdrant key in the secret `QDRANT_READ_KEY`, so that the server cannot write.
+
+**Demonstrations with the Qwen of your Mac.** `scripts/share_mac.sh` starts the app and a temporary public
+address (Cloudflare Quick Tunnel, no account), read-only, while the window is open.
 
 ### Dry run
 
